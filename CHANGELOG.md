@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add allocation-free `sr_blit_scaled_mix` for crossfading equally sized
+  premultiplied sprites before compositing them once. Opaque shared regions
+  stay opaque throughout the transition, without showing the background
+  through two independently faded layers.
 - Make `sr_fill_convex()` fill rows as runs. It tested every pixel of the
   bounding box against every edge, so a large polygon cost far more than its
   area suggests: a 1120x640 diamond took 6.5–16 ms, against 1.3–3.2 ms for a

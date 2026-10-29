@@ -67,8 +67,9 @@ A canvas is a row-major array of `uint32_t` pixels laid out as
 - On a canvas that starts fully transparent (`sr_canvas_init()` zeroes its
   pixels), drawing therefore builds a premultiplied-alpha sprite: RGB
   carries color scaled by coverage and the high byte carries coverage.
-  `sr_blit_alpha()`, `sr_blit_tint()`, `sr_blit_scaled()`, and
-  `sr_blit_transformed()` composite such sprites over another canvas using
+  `sr_blit_alpha()`, `sr_blit_tint()`, `sr_blit_scaled()`,
+  `sr_blit_scaled_mix()`, and `sr_blit_transformed()` composite such sprites
+  over another canvas using
   that per-pixel alpha, optionally multiplied by a uniform alpha.
 
 ## Canvas
@@ -157,6 +158,9 @@ string widths, and bitmap rows are available through `sr_font_advance()`,
   using source alpha purely as a mask.
 - `sr_blit_scaled` — nearest-neighbor resample into a destination
   rectangle, composited like `sr_blit_alpha`.
+- `sr_blit_scaled_mix` — crossfade two equally sized premultiplied sprites
+  before compositing once. Shared opaque regions stay opaque throughout the
+  transition. It uses no intermediate canvas and performs no allocation.
 - `sr_blit_transformed` — whole-source alpha composite with any combination
   of horizontal, vertical, and diagonal-exchange flags. Diagonal exchange
   runs first and swaps the output dimensions; optional tint uses source alpha
@@ -166,8 +170,9 @@ string widths, and bitmap rows are available through `sr_font_advance()`,
   opaque black letterbox bars.
 
 The unscaled `sr_blit`, `sr_blit_alpha`, and `sr_blit_tint` calls support
-overlap within the same canvas. Scaled, transformed, and letterbox operations
-require non-overlapping source and destination storage.
+overlap within the same canvas. Scaled (including `sr_blit_scaled_mix`),
+transformed, and letterbox operations require non-overlapping source and
+destination storage.
 
 ## PPM images
 

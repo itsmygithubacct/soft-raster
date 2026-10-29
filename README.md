@@ -60,7 +60,7 @@ the library.
 | Shapes | `sr_fill_rect`, `sr_stroke_rect`, `sr_fill_circle`, `sr_fill_ellipse`, `sr_ring`, `sr_line`, `sr_fill_triangle`, `sr_fill_convex`, `sr_fill_polygon` |
 | Graph primitives | `sr_polyline`, `sr_fill_polygon_aa`, `sr_fill_round_rect`, `sr_stroke_round_rect`, `sr_flatten_cubic` |
 | Text | `sr_text`, `sr_text_center`, `sr_text_outlined`, `sr_text_shadow`, the `sr_*_in` face-selecting variants, `sr_text_width_in` |
-| Blits and scaling | `sr_blit`, `sr_blit_alpha`, `sr_blit_tint`, `sr_blit_scaled`, `sr_blit_transformed`, `sr_scale_canvas` |
+| Blits and scaling | `sr_blit`, `sr_blit_alpha`, `sr_blit_tint`, `sr_blit_scaled`, `sr_blit_scaled_mix`, `sr_blit_transformed`, `sr_scale_canvas` |
 | Files | `sr_load_ppm`, `sr_write_ppm` |
 
 | Make target | What it does |
