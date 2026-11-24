@@ -14,6 +14,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <limits.h>
+#include <float.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -663,18 +664,148 @@ void sr_fill_triangle(sr_canvas *c, float x0, float y0, float x1, float y1,
     }
 }
 
+/* The convex fills' inside test: the pixel center lies on one side of
+ * every edge (on an edge counts as either side). */
+static bool convex_holds(const float *xs, const float *ys, size_t count,
+                         float px, float py)
+{
+    bool negative = false, positive = false;
+
+    for (size_t i = 0u; i < count; i++) {
+        size_t next = i + 1u == count ? 0u : i + 1u;
+        float edge = edge_fn(xs[i], ys[i], xs[next], ys[next], px, py);
+        if (isfinite(edge)) {
+            negative = negative || edge < 0.0f;
+            positive = positive || edge > 0.0f;
+        } else {
+            const double precise = edge_fn_double(
+                xs[i], ys[i], xs[next], ys[next], px, py);
+
+            negative = negative || precise < 0.0;
+            positive = positive || precise > 0.0;
+        }
+    }
+    return !(negative && positive);
+}
+
+static void convex_put(sr_canvas *c, int x, int y, bool opaque,
+                       uint32_t opaque_value, uint32_t rgb, int ai)
+{
+    if (opaque)
+        c->px[(size_t)y * (size_t)c->w + (size_t)x] = opaque_value;
+    else
+        blend_px_ai(c, x, y, rgb, ai);
+}
+
+/* Each pixel of one row through the full inside test. */
+static void convex_row_each(sr_canvas *c, const float *xs, const float *ys,
+                            size_t count, int y, int x0, int x1, bool opaque,
+                            uint32_t opaque_value, uint32_t rgb, int ai)
+{
+    const float py = (float)y + 0.5f;
+
+    for (int x = x0; x < x1; x++)
+        if (convex_holds(xs, ys, count, (float)x + 0.5f, py))
+            convex_put(c, x, y, opaque, opaque_value, rgb, ai);
+}
+
+/* Pixel centers this far from every edge crossing on their row are
+ * classified the same as their whole run, so only the pixels near a
+ * crossing take the full test.  The guard below proves the float edge
+ * function's sign is exact at this distance before relying on it. */
+#define CONVEX_MARGIN 2.0
+#define CONVEX_STACK_EDGES 64u
+#define CONVEX_FAST_LIMIT 1.0e6f
+
+/* Fill one row, or return false when an edge too near horizontal for the
+ * error bound leaves the row to convex_row_each(). */
+static bool convex_row_runs(sr_canvas *c, const float *xs, const float *ys,
+                            size_t count, int y, int x0, int x1, bool opaque,
+                            uint32_t opaque_value, uint32_t rgb, int ai,
+                            double *roots)
+{
+    const float py = (float)y + 0.5f;
+    /* edge_fn rounds four operations; this bounds the error of each
+     * product with room to spare. */
+    const double err = 8.0 * (double)FLT_EPSILON;
+    size_t found = 0u;
+
+    for (size_t i = 0u; i < count; i++) {
+        size_t next = i + 1u == count ? 0u : i + 1u;
+        /* The same rounded differences edge_fn() forms. */
+        const float dy = ys[next] - ys[i];
+        const float dx = xs[next] - xs[i];
+        const double reach = fmax(fabs((double)x0 - xs[i]),
+                                  fabs((double)x1 - xs[i])) + 1.0;
+        const double across = fabs((double)(py - ys[i]) * (double)dx);
+
+        /* Along a horizontal edge (px - ax) * 0 is an exact zero, so the
+         * edge's value is the same rounded constant at every pixel. */
+        if (dy == 0.0f) continue;
+        if (fabs((double)dy) * (CONVEX_MARGIN - err * reach) <=
+            err * across) return false;
+        roots[found++] = (double)xs[i] +
+            ((double)py - (double)ys[i]) * (double)dx / (double)dy;
+    }
+    for (size_t a = 1u; a < found; a++) {   /* insertion sort: found is small */
+        double v = roots[a];
+        size_t b = a;
+        while (b > 0u && roots[b - 1u] > v) {
+            roots[b] = roots[b - 1u];
+            b--;
+        }
+        roots[b] = v;
+    }
+
+    size_t k = 0u;
+    int x = x0;
+    while (x < x1) {
+        const double center = (double)x + 0.5;
+
+        while (k < found && roots[k] + CONVEX_MARGIN < center) k++;
+        if (k < found && roots[k] - CONVEX_MARGIN <= center) {
+            if (convex_holds(xs, ys, count, (float)x + 0.5f, py))
+                convex_put(c, x, y, opaque, opaque_value, rgb, ai);
+            x++;
+            continue;
+        }
+        /* A run with no crossing within the margin: one test decides it. */
+        int end = x1;
+        if (k < found) {
+            const double band = ceil(roots[k] - CONVEX_MARGIN - 0.5);
+            if (band < (double)end) end = (int)band;
+        }
+        if (end <= x) end = x + 1;
+        if (convex_holds(xs, ys, count, (float)x + 0.5f, py)) {
+            if (opaque) {
+                uint32_t *row = c->px + (size_t)y * (size_t)c->w;
+                for (int i = x; i < end; i++) row[i] = opaque_value;
+            } else {
+                for (int i = x; i < end; i++) blend_px_ai(c, i, y, rgb, ai);
+            }
+        }
+        x = end;
+    }
+    return true;
+}
+
 void sr_fill_convex(sr_canvas *c, const float *xs, const float *ys,
                     size_t count, uint32_t rgb, float alpha)
 {
     if (!canvas_ok(c) || xs == NULL || ys == NULL || count < 3u ||
         !(alpha > 0.0f) || !isfinite(xs[0]) || !isfinite(ys[0])) return;
     float min_x = xs[0], max_x = xs[0], min_y = ys[0], max_y = ys[0];
-    for (size_t i = 1u; i < count; i++) {
+    bool runs = count <= CONVEX_STACK_EDGES;
+    for (size_t i = 0u; i < count; i++) {
         if (!isfinite(xs[i]) || !isfinite(ys[i])) return;
         min_x = fminf(min_x, xs[i]);
         max_x = fmaxf(max_x, xs[i]);
         min_y = fminf(min_y, ys[i]);
         max_y = fmaxf(max_y, ys[i]);
+        /* Far coordinates take every pixel through the full test, which
+         * falls back to double precision where float overflows. */
+        if (fabsf(xs[i]) > CONVEX_FAST_LIMIT || fabsf(ys[i]) > CONVEX_FAST_LIMIT)
+            runs = false;
     }
     int x0 = clip_lo(min_x, c->clip_x0, c->clip_x1);
     int x1 = clip_hi(max_x, c->clip_x0, c->clip_x1);
@@ -683,33 +814,13 @@ void sr_fill_convex(sr_canvas *c, const float *xs, const float *ys,
     const bool opaque = alpha >= 1.0f;
     const uint32_t opaque_value = 0xff000000u | (rgb & 0x00ffffffu);
     const int ai = coverage_ai(alpha);
+    double roots[CONVEX_STACK_EDGES];
     if (ai <= 0) return;
     for (int y = y0; y < y1; y++) {
-        for (int x = x0; x < x1; x++) {
-            float px = (float)x + 0.5f, py = (float)y + 0.5f;
-            bool negative = false, positive = false;
-            for (size_t i = 0u; i < count; i++) {
-                size_t next = i + 1u == count ? 0u : i + 1u;
-                float edge = edge_fn(xs[i], ys[i], xs[next], ys[next], px, py);
-                if (isfinite(edge)) {
-                    negative = negative || edge < 0.0f;
-                    positive = positive || edge > 0.0f;
-                } else {
-                    const double precise = edge_fn_double(
-                        xs[i], ys[i], xs[next], ys[next], px, py);
-
-                    negative = negative || precise < 0.0;
-                    positive = positive || precise > 0.0;
-                }
-            }
-            if (!(negative && positive)) {
-                if (opaque)
-                    c->px[(size_t)y * (size_t)c->w + (size_t)x] =
-                        opaque_value;
-                else
-                    blend_px_ai(c, x, y, rgb, ai);
-            }
-        }
+        if (!runs || !convex_row_runs(c, xs, ys, count, y, x0, x1, opaque,
+                                      opaque_value, rgb, ai, roots))
+            convex_row_each(c, xs, ys, count, y, x0, x1, opaque,
+                            opaque_value, rgb, ai);
     }
 }
 

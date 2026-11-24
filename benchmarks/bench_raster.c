@@ -224,6 +224,23 @@ static bool benchmark_polygon(sr_canvas *frame)
                          started, canvas_checksum(frame));
 }
 
+/* A board-sized diamond, the shape an isometric game draws for a shadow
+ * or a tile layer every frame. */
+static bool benchmark_convex(sr_canvas *frame)
+{
+    static const float xs[] = {640.0f, 1200.0f, 640.0f, 80.0f};
+    static const float ys[] = {40.0f, 360.0f, 680.0f, 360.0f};
+    const size_t iterations = 80u;
+    const double started = monotonic_seconds();
+
+    if (started < 0.0) return false;
+    for (size_t iteration = 0u; iteration < iterations; ++iteration)
+        sr_fill_convex(frame, xs, ys, sizeof xs / sizeof xs[0],
+                       UINT32_C(0x0f172a), 0.25f);
+    return report_pixels("fill_convex_bbox", FRAME_PIXELS, iterations,
+                         started, canvas_checksum(frame));
+}
+
 static bool benchmark_ppm(sr_canvas *frame)
 {
     char path[128];
@@ -280,7 +297,8 @@ int main(void)
         !benchmark_fill(&frame) || !benchmark_line(&frame) ||
         !benchmark_ring(&frame) || !benchmark_ellipse(&frame) ||
         !benchmark_text(&frame) || !benchmark_blits(&frame, &sprite) ||
-        !benchmark_polygon(&frame) || !benchmark_ppm(&frame) ||
+        !benchmark_polygon(&frame) || !benchmark_convex(&frame) ||
+        !benchmark_ppm(&frame) ||
         !benchmark_pack_rgb(&frame, rgb))
         goto cleanup_rgb;
     succeeded = true;

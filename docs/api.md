@@ -98,9 +98,16 @@ between pixel centers receive fractional-coverage anti-aliasing.
   pixels (`0, 0` for solid).
 - `sr_fill_triangle` — filled triangle via edge functions, either winding.
 - `sr_fill_convex` — filled convex polygon from parallel coordinate arrays.
+  A pixel is inside when its center lies on one side of every edge. Each row
+  is filled as runs between the edges' crossings, and only the pixels within
+  two pixels of a crossing are tested against every edge, so a large polygon
+  costs about what `sr_fill_polygon` does. The output is the same as testing
+  every pixel. A row whose float rounding the bound cannot cover, from an edge
+  a hair off horizontal or from a coordinate beyond ±1e6, is tested pixel by
+  pixel; so is a polygon of more than 64 vertices.
 - `sr_fill_polygon` — filled polygon, concave permitted, via even-odd
-  scanlines. Winding-independent, half-open spans so adjacent polygons tile
-  without a seam, and cheaper than `sr_fill_convex` on any polygon of size.
+  scanlines. Winding-independent, and half-open spans so adjacent polygons
+  tile without a seam.
 
 ### Graph primitives
 

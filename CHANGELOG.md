@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Make `sr_fill_convex()` fill rows as runs. It tested every pixel of the
+  bounding box against every edge, so a large polygon cost far more than its
+  area suggests: a 1120x640 diamond took 6.5–16 ms, against 1.3–3.2 ms for a
+  polygon of about that size through `sr_fill_polygon()`, and an isometric
+  game drawing a few board-sized diamonds a frame spent over half its frame
+  there. Each row
+  now finds where the edges cross it, tests only the pixels within two pixels
+  of a crossing, and fills the runs between them with one test each, at about
+  the cost of `sr_fill_polygon()`. The output is unchanged: a new test
+  compares 4,200 outlines, convex, concave, self-crossing, clipped,
+  translucent and with vertices up to a million pixels away, pixel for pixel
+  against the old per-pixel loop. Rows where float rounding could exceed the
+  margin, and coordinates beyond ±1e6, keep the per-pixel test. A
+  `fill_convex_bbox` benchmark is added.
 - Add `sr_polyline()`, which strokes a chain of segments as one shape. Stroking
   a chain with one `sr_line()` per segment blends each shared vertex twice —
   measured at alpha 0.5, a plain segment pixel lands on 127 and the joint on

@@ -374,6 +374,168 @@ test_ellipse_and_convex_fill(void)
     return true;
 }
 
+/* The per-pixel loop sr_fill_convex() used before it learned to fill
+ * runs, kept here as the reference the faster fill must reproduce exactly:
+ * every pixel center is tested against every edge. */
+static float ref_edge(float ax, float ay, float bx, float by, float px, float py)
+{
+    return (px - ax) * (by - ay) - (py - ay) * (bx - ax);
+}
+
+static void ref_fill_convex(sr_canvas *c, const float *xs, const float *ys,
+                            size_t count, uint32_t rgb)
+{
+    float min_x = xs[0], max_x = xs[0], min_y = ys[0], max_y = ys[0];
+    for (size_t i = 1u; i < count; i++) {
+        min_x = fminf(min_x, xs[i]);
+        max_x = fmaxf(max_x, xs[i]);
+        min_y = fminf(min_y, ys[i]);
+        max_y = fmaxf(max_y, ys[i]);
+    }
+    int x0 = (int)fmax(floor(min_x), (double)c->clip_x0);
+    int x1 = (int)fmin(ceil(max_x), (double)c->clip_x1);
+    int y0 = (int)fmax(floor(min_y), (double)c->clip_y0);
+    int y1 = (int)fmin(ceil(max_y), (double)c->clip_y1);
+    for (int y = y0; y < y1; y++)
+        for (int x = x0; x < x1; x++) {
+            float px = (float)x + 0.5f, py = (float)y + 0.5f;
+            bool neg = false, pos = false;
+            for (size_t i = 0u; i < count; i++) {
+                size_t n = i + 1u == count ? 0u : i + 1u;
+                float e = ref_edge(xs[i], ys[i], xs[n], ys[n], px, py);
+                neg = neg || e < 0.0f;
+                pos = pos || e > 0.0f;
+            }
+            if (!(neg && pos))
+                c->px[(size_t)y * (size_t)c->w + (size_t)x] =
+                    0xff000000u | rgb;
+        }
+}
+
+static uint32_t lcg_next(uint32_t *state)
+{
+    *state = *state * 1664525u + 1013904223u;
+    return *state >> 8;
+}
+
+/* A coordinate in [lo, hi), sometimes on a pixel center or an integer so
+ * that edges pass exactly through the centers they are tested at. */
+static float lcg_coord(uint32_t *state, float lo, float hi)
+{
+    float v = lo + (hi - lo) * (float)(lcg_next(state) & 0xffffu) / 65536.0f;
+    switch (lcg_next(state) % 4u) {
+    case 0u: return floorf(v) + 0.5f;
+    case 1u: return floorf(v);
+    default: return v;
+    }
+}
+
+/* Any outline -- convex, concave, self-crossing, repeated or collinear
+ * vertices, edges a hair off horizontal, partly off the canvas, under a
+ * clip -- must fill exactly the pixels the per-pixel loop fills. */
+static bool
+test_fill_convex_matches_per_pixel(void)
+{
+    enum { W = 96, H = 72 };
+    sr_canvas got, want;
+    uint32_t state = 0x5eedu;
+    size_t filled = 0u;
+
+    CHECK(sr_canvas_init(&got, W, H));
+    CHECK(sr_canvas_init(&want, W, H));
+    for (int trial = 0; trial < 4000; trial++) {
+        float xs[12], ys[12];
+        const size_t count = 3u + lcg_next(&state) % 10u;
+        const float spread = trial % 7 == 0 ? 400.0f : 120.0f;
+
+        if (trial % 2 == 0) {
+            /* Convex: points at rising angles around an ellipse. */
+            const float cx = lcg_coord(&state, 0.0f, (float)W);
+            const float cy = lcg_coord(&state, 0.0f, (float)H);
+            const float rx = lcg_coord(&state, 2.0f, spread * 0.5f);
+            const float ry = lcg_coord(&state, 2.0f, spread * 0.4f);
+            float angle = (float)(lcg_next(&state) % 628u) / 100.0f;
+            for (size_t i = 0u; i < count; i++) {
+                angle += 6.2831853f / (float)count *
+                    (0.5f + (float)(lcg_next(&state) % 100u) / 200.0f);
+                xs[i] = cx + rx * cosf(angle);
+                ys[i] = cy + ry * sinf(angle);
+                if (lcg_next(&state) % 4u == 0u) {
+                    xs[i] = floorf(xs[i]) + 0.5f;
+                    ys[i] = floorf(ys[i]);
+                }
+            }
+        } else {
+            for (size_t i = 0u; i < count; i++) {
+                xs[i] = lcg_coord(&state, -spread / 4.0f, spread);
+                ys[i] = lcg_coord(&state, -spread / 4.0f, spread * 0.75f);
+            }
+        }
+        if (trial % 5 == 1) {                /* near-horizontal edge */
+            ys[1] = ys[0] + (float)(lcg_next(&state) % 3u) * 1.0e-4f;
+        }
+        if (trial % 4 >= 2) {
+            /* Far vertices: long edges cross the canvas with large
+             * coordinates, where the float edge function is coarsest. */
+            const float far = (float)(1000u + lcg_next(&state) % 900000u);
+            for (size_t i = 0u; i < 2u && i < count; i++) {
+                const size_t j = (i + 1u) % count;
+                xs[i] = xs[j] + (xs[i] - xs[j]) * far / spread;
+                ys[i] = ys[j] + (ys[i] - ys[j]) * far / spread;
+            }
+        }
+        if (trial % 9 == 2) xs[2] = xs[1], ys[2] = ys[1];   /* repeat */
+        if (trial % 11 == 3) {                              /* collinear */
+            xs[2] = (xs[0] + xs[1]) * 0.5f;
+            ys[2] = (ys[0] + ys[1]) * 0.5f;
+        }
+        if (trial % 3 == 0)
+            sr_canvas_set_clip(&got, 7, 5, W - 19, H - 13);
+        else
+            sr_canvas_reset_clip(&got);
+        want.clip_x0 = got.clip_x0; want.clip_y0 = got.clip_y0;
+        want.clip_x1 = got.clip_x1; want.clip_y1 = got.clip_y1;
+        sr_clear(&got, 0x000000u);
+        sr_clear(&want, 0x000000u);
+        sr_fill_convex(&got, xs, ys, count, 0xffffffu, 1.0f);
+        ref_fill_convex(&want, xs, ys, count, 0xffffffu);
+        for (int i = 0; i < W * H; i++) {
+            if (got.px[i] != want.px[i]) {
+                (void)fprintf(stderr, "trial %d pixel %d,%d count %zu\n",
+                              trial, i % W, i / W, count);
+                CHECK(false);
+            }
+            filled += want.px[i] == 0xffffffffu;
+        }
+    }
+    CHECK(filled > 2000000u);   /* the trials drew real shapes */
+
+    /* A translucent fill blends every covered pixel once.  Filling one
+     * column at a time under a clip one pixel wide gives the per-pixel
+     * answer to compare the whole fill with. */
+    for (int trial = 0; trial < 200; trial++) {
+        float xs[8], ys[8];
+        const size_t count = 3u + lcg_next(&state) % 6u;
+        for (size_t i = 0u; i < count; i++) {
+            xs[i] = lcg_coord(&state, -10.0f, 106.0f);
+            ys[i] = lcg_coord(&state, -10.0f, 80.0f);
+        }
+        sr_canvas_reset_clip(&got);
+        sr_canvas_reset_clip(&want);
+        sr_clear(&got, 0x204060u);
+        sr_clear(&want, 0x204060u);
+        sr_fill_convex(&got, xs, ys, count, 0xe0a010u, 0.4f);
+        for (int x = 0; x < W; x++) {
+            sr_canvas_set_clip(&want, x, 0, 1, H);
+            sr_fill_convex(&want, xs, ys, count, 0xe0a010u, 0.4f);
+        }
+        CHECK(memcmp(got.px, want.px, sizeof(uint32_t) * W * H) == 0);
+    }
+    sr_canvas_free(&got);
+    sr_canvas_free(&want);
+    return true;
+}
+
 /* The case sr_fill_convex() cannot express.
  *
  * Given a concave outline it draws the intersection of the edges'
@@ -1597,6 +1759,8 @@ main(void)
         {"line width, dash, and coverage", test_line_width_dash_and_coverage},
         {"fill_triangle", test_fill_triangle},
         {"ellipse and convex fill", test_ellipse_and_convex_fill},
+        {"fill_convex matches per-pixel reference",
+         test_fill_convex_matches_per_pixel},
         {"fill_polygon concave", test_fill_polygon_concave},
         {"fill_polygon matches convex", test_fill_polygon_matches_convex},
         {"fill_polygon tiles without seams",
