@@ -775,6 +775,20 @@ void sr_fill_convex(sr_canvas *c, const float *xs, const float *ys,
  * touched by generated outlines. */
 #define POLY_STACK_CROSSINGS 64u
 
+/* Rows with more crossings than this are sorted with qsort().  Insertion
+ * sort wins on the handful a hand-authored outline produces, but a
+ * generated one can meet its crossings in descending x order, which costs
+ * insertion sort k*(k-1)/2 moves on every row. */
+#define POLY_INSERTION_SORT_MAX 32u
+
+static int compare_crossings(const void *a, const void *b)
+{
+    const double left = *(const double *)a;
+    const double right = *(const double *)b;
+
+    return (left > right) - (left < right);
+}
+
 void sr_fill_polygon(sr_canvas *c, const float *xs, const float *ys,
                      size_t count, uint32_t rgb, float alpha)
 {
@@ -830,14 +844,18 @@ void sr_fill_polygon(sr_canvas *c, const float *xs, const float *ys,
         }
         if (found < 2u) continue;
 
-        for (size_t a = 1u; a < found; a++) {   /* insertion sort: found is small */
-            double v = crossings[a];
-            size_t b = a;
-            while (b > 0u && crossings[b - 1u] > v) {
-                crossings[b] = crossings[b - 1u];
-                b--;
+        if (found > POLY_INSERTION_SORT_MAX) {
+            qsort(crossings, found, sizeof crossings[0], compare_crossings);
+        } else {
+            for (size_t a = 1u; a < found; a++) {
+                double v = crossings[a];
+                size_t b = a;
+                while (b > 0u && crossings[b - 1u] > v) {
+                    crossings[b] = crossings[b - 1u];
+                    b--;
+                }
+                crossings[b] = v;
             }
-            crossings[b] = v;
         }
 
         for (size_t k = 0u; k + 1u < found; k += 2u) {

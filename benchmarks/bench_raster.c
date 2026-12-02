@@ -224,6 +224,51 @@ static bool benchmark_polygon(sr_canvas *frame)
                          started, canvas_checksum(frame));
 }
 
+/* A comb walked right to left meets every row's crossings in descending
+ * x; doubling the teeth should roughly double the time, not quadruple it. */
+static bool benchmark_polygon_comb(sr_canvas *frame)
+{
+    for (size_t teeth = 160u; teeth <= 640u; teeth *= 2u) {
+        const size_t count = 2u + 4u * teeth;
+        float *xs = malloc(count * sizeof *xs);
+        float *ys = malloc(count * sizeof *ys);
+        const size_t iterations = 8u;
+        char name[64];
+        size_t k = 0u;
+        double started;
+        bool reported;
+
+        if (xs == NULL || ys == NULL) {
+            free(xs);
+            free(ys);
+            return false;
+        }
+        xs[k] = 0.0f; ys[k++] = 40.0f;
+        xs[k] = (float)(2u * teeth); ys[k++] = 40.0f;
+        for (size_t t = teeth; t-- > 0u;) {
+            xs[k] = (float)(2u * t + 2u); ys[k++] = 680.0f;
+            xs[k] = (float)(2u * t + 1u); ys[k++] = 680.0f;
+            xs[k] = (float)(2u * t + 1u); ys[k++] = 60.0f;
+            xs[k] = (float)(2u * t); ys[k++] = 60.0f;
+        }
+        started = monotonic_seconds();
+        if (started < 0.0) {
+            free(xs);
+            free(ys);
+            return false;
+        }
+        for (size_t iteration = 0u; iteration < iterations; ++iteration)
+            sr_fill_polygon(frame, xs, ys, count, UINT32_C(0x34d399), 0.25f);
+        (void)snprintf(name, sizeof name, "fill_polygon_comb_%zu", teeth);
+        reported = report_pixels(name, FRAME_PIXELS, iterations, started,
+                                 canvas_checksum(frame));
+        free(xs);
+        free(ys);
+        if (!reported) return false;
+    }
+    return true;
+}
+
 static bool benchmark_ppm(sr_canvas *frame)
 {
     char path[128];
@@ -280,7 +325,8 @@ int main(void)
         !benchmark_fill(&frame) || !benchmark_line(&frame) ||
         !benchmark_ring(&frame) || !benchmark_ellipse(&frame) ||
         !benchmark_text(&frame) || !benchmark_blits(&frame, &sprite) ||
-        !benchmark_polygon(&frame) || !benchmark_ppm(&frame) ||
+        !benchmark_polygon(&frame) || !benchmark_polygon_comb(&frame) ||
+        !benchmark_ppm(&frame) ||
         !benchmark_pack_rgb(&frame, rgb))
         goto cleanup_rgb;
     succeeded = true;

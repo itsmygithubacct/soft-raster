@@ -65,6 +65,9 @@
 - Draw `sr_stroke_rect()` in one pass as the rectangle minus its inset.
   Translucent corners were blended twice, a zero-size rectangle still lit
   pixels, and a stroke wider than half the rectangle painted outside it.
+- Sort a row's `sr_fill_polygon()` crossings with `qsort()` above 32 of
+  them. Insertion sort was quadratic per row when a generated outline met
+  its crossings in descending x order, such as a comb walked right to left.
 - Give a disc narrower than one pixel its rim coverage at an aligned center
   in `sr_fill_circle()` instead of full opacity, and measure an empty
   string as zero wide at every scale instead of saturating to `INT_MAX`.

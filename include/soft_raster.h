@@ -185,9 +185,11 @@ void sr_fill_convex(sr_canvas *c, const float *xs, const float *ys,
  * every boundary as closed, so the two can disagree by a pixel wherever a
  * pixel center lands exactly on an edge; they agree everywhere else.
  *
- * Cost is proportional to rows times edges rather than to area times
- * edges, so this is also the faster of the two on any polygon large
- * enough to matter.
+ * Cost has three parts: scanning every edge on each covered row (rows
+ * times edges), sorting the k crossings a row meets (O(k log k), with an
+ * insertion sort for small k), and writing the filled spans (pixels).  It
+ * does not grow with area times edges, so this is also the faster of the
+ * two on any polygon large enough to matter.
  */
 void sr_fill_polygon(sr_canvas *c, const float *xs, const float *ys,
                      size_t count, uint32_t rgb, float alpha);

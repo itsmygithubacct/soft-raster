@@ -581,6 +581,66 @@ test_stroke_rect_blends_once_inside_its_extent(void)
     return true;
 }
 
+/* Comb outline walked right to left along its teeth, so every row of the
+ * teeth meets its crossings in descending x: the worst order for an
+ * insertion sort, and enough crossings to take the large-count sort.  The
+ * output must still match a per-pixel even-odd reference, and so must the
+ * same outline walked the other way. */
+#define COMB_TEETH 150
+#define COMB_VERTICES (2 + 4 * COMB_TEETH)
+
+static bool
+test_fill_polygon_many_reverse_crossings(void)
+{
+    static float xs[COMB_VERTICES], ys[COMB_VERTICES];
+    static float rx[COMB_VERTICES], ry[COMB_VERTICES];
+    const int w = 2 * COMB_TEETH + 2, h = 12;
+    sr_canvas c, r;
+    size_t k = 0u;
+
+    xs[k] = 0.0f; ys[k++] = 0.0f;
+    xs[k] = (float)(2 * COMB_TEETH); ys[k++] = 0.0f;
+    for (int t = COMB_TEETH - 1; t >= 0; t--) {
+        xs[k] = (float)(2 * t + 2); ys[k++] = 10.0f;
+        xs[k] = (float)(2 * t + 1); ys[k++] = 10.0f;
+        xs[k] = (float)(2 * t + 1); ys[k++] = 2.0f;
+        xs[k] = (float)(2 * t); ys[k++] = 2.0f;
+    }
+    CHECK(k == (size_t)COMB_VERTICES);
+    for (size_t i = 0u; i < k; i++) {
+        rx[i] = xs[k - 1u - i];
+        ry[i] = ys[k - 1u - i];
+    }
+    CHECK(sr_canvas_init(&c, w, h));
+    CHECK(sr_canvas_init(&r, w, h));
+    sr_fill_polygon(&c, xs, ys, k, 0xffffffu, 1.0f);
+    sr_fill_polygon(&r, rx, ry, k, 0xffffffu, 1.0f);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            const double cx = (double)x + 0.5, cy = (double)y + 0.5;
+            bool inside = false;
+
+            for (size_t i = 0u; i < k; i++) {
+                const size_t j = i + 1u == k ? 0u : i + 1u;
+
+                if ((ys[i] <= cy) == (ys[j] <= cy)) continue;
+                if ((double)xs[i] + (cy - ys[i]) / (ys[j] - ys[i]) *
+                        (xs[j] - xs[i]) <= cx)
+                    inside = !inside;
+            }
+            CHECK(px_at(&c, x, y) == (inside ? 0xffffffffu : 0u));
+            CHECK(px_at(&r, x, y) == px_at(&c, x, y));
+        }
+    /* spot-check the shape itself: bar, a tooth, a gap, below the teeth */
+    CHECK(px_at(&c, 5, 1) == 0xffffffffu);
+    CHECK(px_at(&c, 5, 5) == 0xffffffffu);   /* tooth over [5, 6) */
+    CHECK(px_at(&c, 4, 5) == 0u);            /* gap over [4, 5) */
+    CHECK(px_at(&c, 5, 10) == 0u);           /* below the teeth */
+    sr_canvas_free(&c);
+    sr_canvas_free(&r);
+    return true;
+}
+
 static bool
 test_fill_polygon_winding_and_selfintersection(void)
 {
@@ -1868,6 +1928,8 @@ main(void)
          test_fill_polygon_diagonal_seam_blends_once},
         {"stroke_rect blends once inside its extent",
          test_stroke_rect_blends_once_inside_its_extent},
+        {"fill_polygon many reverse crossings",
+         test_fill_polygon_many_reverse_crossings},
         {"fill_polygon winding and self-intersection",
          test_fill_polygon_winding_and_selfintersection},
         {"fill_polygon clipping and rejects",
