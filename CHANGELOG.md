@@ -59,6 +59,12 @@
 - Choose the letterbox fit in `sr_scale_canvas()` by comparing exact aspect
   cross products. Dividing first floored the width scale and stretched, for
   example, an 8x1 source across a whole 15x1 destination.
+- Walk each `sr_fill_polygon()` edge from its upper endpoint in double
+  precision, so polygons that share an edge in opposite directions compute
+  the same crossing and no longer double-blend pixel centers on a diagonal.
+- Draw `sr_stroke_rect()` in one pass as the rectangle minus its inset.
+  Translucent corners were blended twice, a zero-size rectangle still lit
+  pixels, and a stroke wider than half the rectangle painted outside it.
 - Report a stream read failure in the `sr_load_ppm()` header with the
   failing read's `errno` (or `EIO`) instead of `EINVAL`, which now means
   only an invalid or truncated header.

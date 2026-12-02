@@ -463,6 +463,103 @@ test_fill_polygon_tiles_without_seams(void)
     return true;
 }
 
+/* Two triangles split a rectangle along its diagonal.  Each polygon walks
+ * the shared edge in the opposite direction, so the crossing must not
+ * depend on edge orientation or a pixel center lying on it is blended by
+ * both (a seam) or by neither (a gap). */
+static bool
+test_fill_polygon_diagonal_seam_blends_once(void)
+{
+    sr_canvas c;
+
+    for (int w = 1; w <= 40; w++)
+        for (int h = 1; h <= 12; h++) {
+            const float ax[3] = {0.0f, (float)w, (float)w};
+            const float ay[3] = {0.0f, 0.0f, (float)h};
+            const float bx[3] = {0.0f, (float)w, 0.0f};
+            const float by[3] = {0.0f, (float)h, (float)h};
+
+            CHECK(sr_canvas_init(&c, w, h));
+            sr_fill_polygon(&c, ax, ay, 3u, 0xffffffu, 0.5f);
+            sr_fill_polygon(&c, bx, by, 3u, 0xffffffu, 0.5f);
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                    CHECK(px_at(&c, x, y) == 0x7f7f7f7fu);
+            sr_canvas_free(&c);
+        }
+    return true;
+}
+
+/* Count pixels that differ from a cleared background. */
+static int lit_pixels(const sr_canvas *c, uint32_t background)
+{
+    int lit = 0;
+
+    for (int i = 0; i < c->w * c->h; i++)
+        if (c->px[i] != background) lit++;
+    return lit;
+}
+
+static bool
+test_stroke_rect_blends_once_inside_its_extent(void)
+{
+    sr_canvas c;
+
+    /* translucent one-pixel outline: corners match the straight edges */
+    CHECK(sr_canvas_init(&c, 8, 8));
+    sr_stroke_rect(&c, 2.0f, 2.0f, 4.0f, 4.0f, 1.0f, 0xffffffu, 0.5f);
+    CHECK(px_at(&c, 2, 2) == 0x7f7f7f7fu);   /* corner */
+    CHECK(px_at(&c, 5, 5) == 0x7f7f7f7fu);   /* opposite corner */
+    CHECK(px_at(&c, 3, 2) == 0x7f7f7f7fu);   /* top edge */
+    CHECK(px_at(&c, 2, 4) == 0x7f7f7f7fu);   /* left edge */
+    CHECK(px_at(&c, 3, 3) == 0u);            /* hollow interior */
+    CHECK(px_at(&c, 1, 2) == 0u);            /* exterior */
+    CHECK(lit_pixels(&c, 0u) == 12);
+    sr_canvas_free(&c);
+
+    /* a stroke wider than half the rectangle fills just the rectangle */
+    CHECK(sr_canvas_init(&c, 8, 8));
+    sr_stroke_rect(&c, 2.0f, 2.0f, 2.0f, 3.0f, 4.0f, 0xffffffu, 0.5f);
+    for (int y = 0; y < 8; y++)
+        for (int x = 0; x < 8; x++) {
+            const bool inside = x >= 2 && x < 4 && y >= 2 && y < 5;
+
+            CHECK(px_at(&c, x, y) == (inside ? 0x7f7f7f7fu : 0u));
+        }
+    sr_canvas_free(&c);
+
+    /* nonpositive outer dimensions draw nothing */
+    CHECK(sr_canvas_init(&c, 8, 8));
+    sr_stroke_rect(&c, 2.0f, 2.0f, 0.0f, 4.0f, 1.0f, 0xffffffu, 1.0f);
+    sr_stroke_rect(&c, 2.0f, 2.0f, 4.0f, 0.0f, 1.0f, 0xffffffu, 1.0f);
+    sr_stroke_rect(&c, 2.0f, 2.0f, -3.0f, 4.0f, 1.0f, 0xffffffu, 1.0f);
+    CHECK(lit_pixels(&c, 0u) == 0);
+    sr_canvas_free(&c);
+
+    /* fractional placement: each pixel takes outer minus inner coverage,
+     * so a pixel straddling both the top and left strokes is not doubled */
+    CHECK(sr_canvas_init(&c, 8, 8));
+    sr_stroke_rect(&c, 1.5f, 1.5f, 5.0f, 5.0f, 1.0f, 0xffffffu, 1.0f);
+    CHECK(px_at(&c, 1, 1) == 0x3f3f3f3fu);   /* outer 0.25 */
+    CHECK(px_at(&c, 2, 2) == 0xbfbfbfbfu);   /* 1 - 0.25 inner */
+    CHECK(px_at(&c, 2, 1) == 0x7f7f7f7fu);   /* top half row */
+    CHECK(px_at(&c, 3, 3) == 0u);
+    sr_canvas_free(&c);
+
+    /* opaque integer outlines keep their exact old shape */
+    CHECK(sr_canvas_init(&c, 10, 10));
+    sr_stroke_rect(&c, 1.0f, 1.0f, 8.0f, 8.0f, 2.0f, 0xffffffu, 1.0f);
+    for (int y = 0; y < 10; y++)
+        for (int x = 0; x < 10; x++) {
+            const bool outer = x >= 1 && x < 9 && y >= 1 && y < 9;
+            const bool inner = x >= 3 && x < 7 && y >= 3 && y < 7;
+
+            CHECK(px_at(&c, x, y) == (outer && !inner ? 0xffffffffu : 0u));
+        }
+    sr_canvas_free(&c);
+    return true;
+}
+
 static bool
 test_fill_polygon_winding_and_selfintersection(void)
 {
@@ -1742,6 +1839,10 @@ main(void)
         {"fill_polygon matches convex", test_fill_polygon_matches_convex},
         {"fill_polygon tiles without seams",
          test_fill_polygon_tiles_without_seams},
+        {"fill_polygon diagonal seam blends once",
+         test_fill_polygon_diagonal_seam_blends_once},
+        {"stroke_rect blends once inside its extent",
+         test_stroke_rect_blends_once_inside_its_extent},
         {"fill_polygon winding and self-intersection",
          test_fill_polygon_winding_and_selfintersection},
         {"fill_polygon clipping and rejects",

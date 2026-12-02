@@ -368,15 +368,64 @@ void sr_fill_rect(sr_canvas *c, float x, float y, float w, float h,
     }
 }
 
+/* Length of [p, p + 1) inside [lo, hi), in [0, 1]. */
+static float span_overlap(int p, float lo, float hi)
+{
+    float covered = fminf((float)(p + 1), hi) - fmaxf((float)p, lo);
+
+    if (covered <= 0.0f) return 0.0f;
+    return covered > 1.0f ? 1.0f : covered;
+}
+
 void sr_stroke_rect(sr_canvas *c, float x, float y, float w, float h,
                     float line, uint32_t rgb, float alpha)
 {
-    if (!isfinite(x) || !isfinite(y) || !isfinite(w) || !isfinite(h) ||
-        !isfinite(line) || line <= 0.0f) return;
-    sr_fill_rect(c, x, y, w, line, rgb, alpha);
-    sr_fill_rect(c, x, y + h - line, w, line, rgb, alpha);
-    sr_fill_rect(c, x, y, line, h, rgb, alpha);
-    sr_fill_rect(c, x + w - line, y, line, h, rgb, alpha);
+    if (!canvas_ok(c) || !isfinite(x) || !isfinite(y) || !isfinite(w) ||
+        !isfinite(h) || !isfinite(line) || line <= 0.0f ||
+        w <= 0.0f || h <= 0.0f || !(alpha > 0.0f)) return;
+    /* A stroke at least half as wide as the rectangle leaves no hole. */
+    if (2.0f * line >= w || 2.0f * line >= h) {
+        sr_fill_rect(c, x, y, w, h, rgb, alpha);
+        return;
+    }
+    {
+        /* Coverage is the outer rectangle minus its inset, computed once
+         * per pixel, so corners where two sides meet are not blended twice
+         * and nothing lands outside [x, x + w) x [y, y + h). */
+        const float xe = x + w, ye = y + h;
+        const float ix = x + line, iy = y + line;
+        const float ixe = xe - line, iye = ye - line;
+        const int x0 = clip_lo(x, c->clip_x0, c->clip_x1);
+        const int x1 = clip_hi(xe, c->clip_x0, c->clip_x1);
+        const int y0 = clip_lo(y, c->clip_y0, c->clip_y1);
+        const int y1 = clip_hi(ye, c->clip_y0, c->clip_y1);
+        /* Columns the inset covers end to end; rows the inset also covers
+         * fully have zero coverage there and skip straight past them. */
+        const int hole0 = clip_hi((double)ix, x0, x1);
+        const int hole1 = clip_lo((double)ixe, hole0, x1);
+
+        for (int py = y0; py < y1; py++) {
+            const float cyo = span_overlap(py, y, ye);
+            const float cyi = span_overlap(py, iy, iye);
+
+            if (cyo <= 0.0f) continue;
+            for (int px = x0; px < x1; px++) {
+                float cxi;
+                float cov;
+
+                if (px == hole0 && cyi >= cyo && hole0 < hole1) {
+                    px = hole1 - 1;
+                    continue;
+                }
+                cxi = span_overlap(px, ix, ixe);
+                cov = cxi > 0.0f && cyi > 0.0f
+                    ? span_overlap(px, x, xe) * cyo - cxi * cyi
+                    : span_overlap(px, x, xe) * cyo;
+                if (cov <= 0.0f) continue;
+                blend_px_unchecked(c, px, py, rgb, alpha * cov);
+            }
+        }
+    }
 }
 
 void sr_fill_circle(sr_canvas *c, float cx, float cy, float r,
@@ -753,25 +802,27 @@ void sr_fill_polygon(sr_canvas *c, const float *xs, const float *ys,
     }
 
     for (int y = y0; y < y1; y++) {
-        float py = (float)y + 0.5f;
+        const double py = (double)y + 0.5;
         size_t found = 0u;
         for (size_t i = 0u; i < count; i++) {
             size_t next = i + 1u == count ? 0u : i + 1u;
-            float yi = ys[i], yj = ys[next];
             /* Half-open in y: an edge spans [min, max), so a vertex shared
              * by two edges is counted once and a horizontal edge not at
              * all.  Without this a scanline through a vertex fills the
              * wrong side of it. */
-            if ((yi <= py) == (yj <= py)) continue;
+            if ((ys[i] <= py) == (ys[next] <= py)) continue;
             {
-                const float crossing =
-                    xs[i] + (py - yi) / (yj - yi) * (xs[next] - xs[i]);
+                /* Interpolate from the upper endpoint in double: an edge
+                 * shared by two polygons is walked in opposite directions,
+                 * and both must produce the identical crossing or a pixel
+                 * center on it is filled twice or not at all. */
+                const size_t top = ys[i] < ys[next] ? i : next;
+                const size_t bottom = top == i ? next : i;
+                const double ya = (double)ys[top];
+                const double xa = (double)xs[top];
 
-                crossings[found++] = isfinite(crossing)
-                    ? (double)crossing
-                    : (double)xs[i] + ((double)py - (double)yi) /
-                      ((double)yj - (double)yi) *
-                      ((double)xs[next] - (double)xs[i]);
+                crossings[found++] = xa + (py - ya) /
+                    ((double)ys[bottom] - ya) * ((double)xs[bottom] - xa);
             }
         }
         if (found < 2u) continue;

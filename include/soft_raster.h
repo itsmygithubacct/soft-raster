@@ -122,8 +122,11 @@ void sr_blend(sr_canvas *c, int x, int y, uint32_t rgb, float alpha);
  * between pixel centers receive fractional-coverage anti-aliasing.
  *
  * - sr_fill_rect: axis-aligned rectangle with AA edges.
- * - sr_stroke_rect: rectangle outline built from four filled bars of the
- *   given line width.
+ * - sr_stroke_rect: outline of the given line width drawn inside the
+ *   rectangle.  Each pixel is blended once with the coverage of the
+ *   rectangle minus its inset, so corners match the edges and nothing is
+ *   drawn outside it; a line at least half the width or height fills the
+ *   whole rectangle, and a nonpositive width or height draws nothing.
  * - sr_fill_circle: filled disc with an anti-aliased rim.
  * - sr_ring: circle outline of the given stroke width, anti-aliased on
  *   both sides.
