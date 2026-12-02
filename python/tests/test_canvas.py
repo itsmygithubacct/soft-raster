@@ -44,6 +44,71 @@ class CanvasLifecycleTests(unittest.TestCase):
             canvas.clear(0)
         canvas.close()  # idempotent
 
+    def test_close_releases_wrapped_buffer_without_gc(self) -> None:
+        import gc
+
+        storage = bytearray(4)
+        enabled = gc.isenabled()
+        gc.disable()
+        try:
+            with sr.Canvas.from_buffer(storage, 1, 1) as canvas:
+                canvas.clear(0x010203)
+            storage.extend(b"\0" * 4)  # no export may outlive close()
+        finally:
+            if enabled:
+                gc.enable()
+        self.assertEqual(len(storage), 8)
+
+    def test_released_buffer_view_does_not_poison_later_views(self) -> None:
+        canvas = sr.Canvas(2, 1).clear(0x112233)
+        with canvas.buffer as temporary:
+            self.assertEqual(temporary.nbytes, 8)
+        again = canvas.buffer
+        self.assertEqual(again.nbytes, 8)
+        self.assertIsNot(again, temporary)
+        self.assertEqual(struct.unpack_from("=I", again, 0)[0], 0xFF112233)
+        struct.pack_into("=I", again, 4, 0xFFABCDEF)
+        self.assertEqual(canvas[1, 0], 0xFFABCDEF)
+
+    def test_overlapping_storage_is_rejected_where_native_requires_disjoint(
+        self,
+    ) -> None:
+        storage = bytearray(12)
+        canvas = sr.Canvas.from_buffer(memoryview(storage)[:8], 2, 1)
+        canvas.pixel(0, 0, 0x112233).pixel(1, 0, 0x445566)
+        tail = memoryview(storage)[4:]
+        with self.assertRaisesRegex(BufferError, "overlap"):
+            canvas.pack_rgba_into(tail)
+        with self.assertRaisesRegex(BufferError, "overlap"):
+            canvas.pack_rgb_into(tail)
+        self.assertEqual(canvas[1, 0], 0xFF445566)
+        self.assertEqual(canvas.rgba_bytes(), bytes.fromhex("112233ff445566ff"))
+
+        shared = bytearray(16)
+        source = sr.Canvas.from_buffer(memoryview(shared)[:12], 3, 1)
+        target = sr.Canvas.from_buffer(memoryview(shared)[4:], 3, 1)
+        for x in range(3):
+            source.pixel(x, 0, x + 1)
+        before = bytes(shared)
+        for operation in (
+            lambda: target.blit_scaled(source, 0, 0, 3, 1),
+            lambda: target.blit_transformed(source, 0, 0),
+            lambda: target.scale_canvas(source),
+            lambda: source.blit_scaled(target, 0, 0, 3, 1),
+        ):
+            with self.assertRaisesRegex(BufferError, "overlap"):
+                operation()
+        self.assertEqual(bytes(shared), before)
+        target.blit(source, 0, 0)  # unscaled blits support overlap
+        self.assertEqual([target[x, 0] & 0xFF for x in range(3)], [1, 2, 3])
+
+        # the same storage as both sides stays the documented no-op
+        same = sr.Canvas.from_buffer(memoryview(shared)[:12], 3, 1)
+        before = bytes(shared)
+        same.scale_canvas(source).blit_scaled(source, 0, 0, 3, 1)
+        same.blit_transformed(source, 0, 0, sr.Transform.FLIP_HORIZONTAL)
+        self.assertEqual(bytes(shared), before)
+
     def test_context_manager_and_repr(self) -> None:
         with sr.Canvas(3, 2) as canvas:
             self.assertIn("width=3", repr(canvas))

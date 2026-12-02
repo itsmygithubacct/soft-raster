@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Reject packing into a buffer that overlaps the canvas pixels, and scaled,
+  transformed or letterbox blits between partially overlapping storage,
+  with `BufferError` instead of silently corrupting pixels. Identical
+  storage on both sides remains the documented no-op.
+- Release a wrapped buffer as soon as the canvas is closed. The explicit
+  pointer cast passed to `sr_canvas_wrap` formed a reference cycle that
+  kept the caller's buffer exported until cyclic garbage collection ran.
+- Return a new memoryview from each `Canvas.buffer` access, so releasing
+  one view no longer breaks later views of the open canvas.
+
 - Add `Canvas.fill_polygon()`, binding `sr_fill_polygon()` for concave
   outlines. The symbol is feature-detected, so a 0.3 library still loads and
   only `fill_polygon()` reports the compatibility error.

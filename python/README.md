@@ -102,7 +102,11 @@ frame = sr.Canvas.from_buffer(storage, width, height)
 ```
 
 The buffer must be writable, C-contiguous, sufficiently large, and aligned for
-32-bit pixels. NumPy is optional, but native pixels can be viewed when it is
+32-bit pixels. Canvases may share storage, but packing output must not overlap
+the canvas, and `blit_scaled`, `blit_transformed` and `scale_canvas` reject
+partially overlapping canvases with `BufferError`; the unscaled blits support
+overlap. Each `frame.buffer` access returns a new view, and closing a canvas
+releases its hold on the wrapped buffer at once. NumPy is optional, but native pixels can be viewed when it is
 already in an application:
 
 ```python

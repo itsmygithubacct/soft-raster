@@ -350,9 +350,12 @@ class Canvas:
         pixel_type = ctypes.c_uint32 * pixels_count
         pixel_array = pixel_type.from_buffer(bytes_view)
         canvas = _Canvas()
+        # Pass the array itself: ctypes converts it to the declared pointer
+        # type, whereas an explicit cast() result keeps the array alive in a
+        # reference cycle that pins the caller's buffer until cyclic GC runs.
         native.raw.sr_canvas_wrap(
             ctypes.byref(canvas),
-            ctypes.cast(pixel_array, ctypes.POINTER(ctypes.c_uint32)),
+            pixel_array,
             width,
             height,
         )
@@ -469,10 +472,32 @@ class Canvas:
 
     @property
     def buffer(self) -> memoryview:
-        """Return a zero-copy writable byte view of native ``0xAARRGGBB`` words."""
+        """Return a zero-copy writable byte view of native ``0xAARRGGBB`` words.
+
+        Each access returns a new view, so releasing one does not affect
+        other views or later accesses.
+        """
 
         self._require_open()
-        return self._bytes
+        return memoryview(self._bytes)
+
+    def _storage_range(self) -> tuple[int, int]:
+        start = ctypes.addressof(self._pixels)
+        return start, start + ctypes.sizeof(self._pixels)
+
+    def _require_disjoint(self, source: "Canvas", operation: str) -> None:
+        """Reject partially overlapping storage the native call cannot handle.
+
+        Identical storage is the native library's documented no-op and is
+        passed through.
+        """
+
+        start, end = self._storage_range()
+        source_start, source_end = source._storage_range()
+        if start != source_start and start < source_end and source_start < end:
+            raise BufferError(
+                f"{operation} source and destination storage overlap"
+            )
 
     def close(self) -> None:
         """Detach the C canvas; previously exported Python views remain valid."""
@@ -999,8 +1024,15 @@ class Canvas:
         height: int,
         alpha: float = 1.0,
     ) -> "Canvas":
+        """Resample ``source`` into a ``width`` x ``height`` rectangle.
+
+        The two canvases must not share partially overlapping storage
+        (``BufferError``); the same storage on both sides is a no-op.
+        """
+
         self._require_open()
         source_canvas = self._source(source)
+        self._require_disjoint(source, "blit_scaled")
         self._library.raw.sr_blit_scaled(
             ctypes.byref(self._canvas),
             ctypes.byref(source_canvas),
@@ -1021,6 +1053,12 @@ class Canvas:
         alpha: float = 1.0,
         tint: ColorLike | None = None,
     ) -> "Canvas":
+        """Composite ``source`` after applying the ``transform`` flags.
+
+        The two canvases must not share partially overlapping storage
+        (``BufferError``); the same storage on both sides is a no-op.
+        """
+
         self._require_open()
         source_canvas = self._source(source)
         try:
@@ -1031,6 +1069,7 @@ class Canvas:
             Transform.FLIP_HORIZONTAL | Transform.FLIP_VERTICAL | Transform.FLIP_DIAGONAL
         ):
             raise ValueError("transform contains unknown flags")
+        self._require_disjoint(source, "blit_transformed")
         self._library.raw.sr_blit_transformed(
             ctypes.byref(self._canvas),
             ctypes.byref(source_canvas),
@@ -1044,14 +1083,30 @@ class Canvas:
         return self
 
     def scale_canvas(self, source: "Canvas") -> "Canvas":
-        """Letterbox-scale the entire source into this destination canvas."""
+        """Letterbox-scale the entire source into this destination canvas.
+
+        The two canvases must not share partially overlapping storage
+        (``BufferError``); the same storage on both sides is a no-op.
+        """
 
         self._require_open()
         source_canvas = self._source(source)
+        self._require_disjoint(source, "scale_canvas")
         self._library.raw.sr_scale_canvas(
             ctypes.byref(self._canvas), ctypes.byref(source_canvas)
         )
         return self
+
+    def _output_view(self, buffer: Any, byte_count: int) -> memoryview:
+        """Validate a packing destination that must not overlap the pixels."""
+
+        byte_view = self._writable_byte_view(buffer, byte_count)
+        if byte_count:
+            output = ctypes.addressof(ctypes.c_ubyte.from_buffer(byte_view))
+            start, end = self._storage_range()
+            if output < end and start < output + byte_count:
+                raise BufferError("output buffer overlaps the canvas pixels")
+        return byte_view
 
     @staticmethod
     def _writable_byte_view(buffer: Any, byte_count: int) -> memoryview:
@@ -1076,7 +1131,7 @@ class Canvas:
     def _pack_into(self, buffer: Any, channels: int, function_name: str) -> int:
         self._require_open()
         byte_count = self.pixel_count * channels
-        byte_view = self._writable_byte_view(buffer, byte_count)
+        byte_view = self._output_view(buffer, byte_count)
         output_type = ctypes.c_uint8 * byte_count
         output = output_type.from_buffer(byte_view)
         function = getattr(self._library.raw, function_name)
@@ -1089,7 +1144,10 @@ class Canvas:
         return byte_count
 
     def pack_rgba_into(self, buffer: Any) -> int:
-        """Pack R,G,B,A bytes into a writable buffer and return bytes written."""
+        """Pack R,G,B,A bytes into a writable buffer and return bytes written.
+
+        The buffer must not overlap the canvas pixels (``BufferError``).
+        """
 
         return self._pack_into(buffer, 4, "sr_pack_rgba")
 
@@ -1101,13 +1159,16 @@ class Canvas:
         return bytes(output)
 
     def pack_rgb_into(self, buffer: Any) -> int:
-        """Pack R,G,B bytes into a writable buffer and return bytes written."""
+        """Pack R,G,B bytes into a writable buffer and return bytes written.
+
+        The buffer must not overlap the canvas pixels (``BufferError``).
+        """
 
         if self._library.supports_rgb_pack:
             return self._pack_into(buffer, 3, "sr_pack_rgb")
         self._require_open()
         byte_count = self.pixel_count * 3
-        output = self._writable_byte_view(buffer, byte_count)
+        output = self._output_view(buffer, byte_count)
         rgba = self.rgba_bytes()
         output[0:byte_count:3] = rgba[0::4]
         output[1:byte_count:3] = rgba[1::4]
