@@ -56,6 +56,9 @@
 - Clear only the letterbox bars in `sr_scale_canvas()` instead of the
   whole destination the scale loop is about to overwrite, removing a full
   destination write from every aspect-matching present.
+- Choose the letterbox fit in `sr_scale_canvas()` by comparing exact aspect
+  cross products. Dividing first floored the width scale and stretched, for
+  example, an 8x1 source across a whole 15x1 destination.
 
 ## 0.3.0 - 2026-07-22
 

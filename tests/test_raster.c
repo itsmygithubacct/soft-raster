@@ -1028,6 +1028,71 @@ test_letterbox_scaler_geometry(void)
     return true;
 }
 
+/* Bounding box of opaque white pixels; returns false when there are none. */
+static bool white_extent(const sr_canvas *c, int *x0, int *y0, int *x1, int *y1)
+{
+    bool any = false;
+
+    for (int y = 0; y < c->h; y++)
+        for (int x = 0; x < c->w; x++) {
+            if (px_at(c, x, y) != 0xffffffffu) continue;
+            if (!any) {
+                *x0 = *x1 = x;
+                *y0 = *y1 = y;
+                any = true;
+            }
+            if (x < *x0) *x0 = x;
+            if (x > *x1) *x1 = x;
+            if (y < *y0) *y0 = y;
+            if (y > *y1) *y1 = y;
+        }
+    return any;
+}
+
+static bool
+test_letterbox_exact_fit(void)
+{
+    sr_canvas dst, src;
+    int x0, y0, x1, y1;
+
+    /* an 8x1 source in a 15x1 frame is height-limited and must keep its
+     * size with pillarbox bars instead of stretching to 15 columns */
+    CHECK(sr_canvas_init(&src, 8, 1));
+    sr_clear(&src, 0xffffffu);
+    CHECK(sr_canvas_init(&dst, 15, 1));
+    sr_scale_canvas(&dst, &src);
+    CHECK(white_extent(&dst, &x0, &y0, &x1, &y1));
+    CHECK(x0 == 3 && x1 == 10 && y0 == 0 && y1 == 0);
+    sr_canvas_free(&src);
+    sr_canvas_free(&dst);
+
+    /* every small geometry fits the exact rational aspect ratio */
+    for (int sw = 1; sw <= 9; sw++)
+        for (int sh = 1; sh <= 9; sh++) {
+            CHECK(sr_canvas_init(&src, sw, sh));
+            sr_clear(&src, 0xffffffu);
+            for (int dw = 1; dw <= 17; dw++)
+                for (int dh = 1; dh <= 17; dh++) {
+                    const bool height_limited = dw * sh > dh * sw;
+                    const int fw = height_limited ? dh * sw / sh : dw;
+                    const int fh = height_limited ? dh : dw * sh / sw;
+
+                    CHECK(sr_canvas_init(&dst, dw, dh));
+                    sr_scale_canvas(&dst, &src);
+                    if (fw <= 0 || fh <= 0) {
+                        CHECK(!white_extent(&dst, &x0, &y0, &x1, &y1));
+                    } else {
+                        CHECK(white_extent(&dst, &x0, &y0, &x1, &y1));
+                        CHECK(x1 - x0 + 1 == fw && y1 - y0 + 1 == fh);
+                        CHECK(x0 == (dw - fw) / 2 && y0 == (dh - fh) / 2);
+                    }
+                    sr_canvas_free(&dst);
+                }
+            sr_canvas_free(&src);
+        }
+    return true;
+}
+
 static bool
 test_selectable_faces(void)
 {
@@ -1616,6 +1681,7 @@ main(void)
         {"transformed blit composition and clipping",
          test_blit_transformed_composition_and_clipping},
         {"letterbox scaler geometry", test_letterbox_scaler_geometry},
+        {"letterbox exact fit", test_letterbox_exact_fit},
         {"PPM load/write round-trip", test_ppm_round_trip},
         {"selectable faces", test_selectable_faces},
         {"line matches blend reference", test_line_matches_blend_reference},

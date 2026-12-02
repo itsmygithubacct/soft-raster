@@ -1314,7 +1314,6 @@ void sr_scale_canvas(sr_canvas *dst, const sr_canvas *src)
 {
     int dw;
     int dh;
-    int64_t scaled_height;
 
     if (!canvas_ok(dst)) return;
     if (canvas_ok(src) && dst->px == src->px) return;
@@ -1322,13 +1321,14 @@ void sr_scale_canvas(sr_canvas *dst, const sr_canvas *src)
         sr_clear(dst, 0x000000u);
         return;
     }
-    dw = dst->w;
-    scaled_height = (int64_t)dw * src->h / src->w;
-    if (scaled_height > dst->h) {
+    /* Pick the limiting axis from the exact cross products; dividing first
+     * floors the scale and can stretch an image whose ratio fits. */
+    if ((int64_t)dst->w * src->h > (int64_t)dst->h * src->w) {
         dh = dst->h;
         dw = (int)((int64_t)dh * src->w / src->h);
     } else {
-        dh = (int)scaled_height;
+        dw = dst->w;
+        dh = (int)((int64_t)dw * src->h / src->w);
     }
     if (dw <= 0 || dh <= 0) {
         sr_clear(dst, 0x000000u);
