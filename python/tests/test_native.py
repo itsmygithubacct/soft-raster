@@ -14,6 +14,7 @@ class NativeLibraryTests(unittest.TestCase):
         self.assertEqual(sr.SOFT_RASTER_ABI, (0, 3))
         self.assertTrue(library.supports_rgb_pack)
         self.assertTrue(library.supports_selectable_fonts)
+        self.assertTrue(library.supports_polygon_fill)
         self.assertIn("soft-raster", library.path)
         self.assertIn("abi=(0, 3)", repr(library))
         self.assertTrue(callable(library.raw.sr_fill_rect))
@@ -51,6 +52,7 @@ class NativeLibraryTests(unittest.TestCase):
                 "sr_text_width_in",
                 "sr_text_in",
                 "sr_text_center_in",
+                "sr_fill_polygon",
             }
 
             def __init__(self, raw: object) -> None:
@@ -66,6 +68,7 @@ class NativeLibraryTests(unittest.TestCase):
             library = sr.SoftRasterLibrary("compatible-0.3.so")
         self.assertFalse(library.supports_rgb_pack)
         self.assertFalse(library.supports_selectable_fonts)
+        self.assertFalse(library.supports_polygon_fill)
         canvas = sr.Canvas(2, 1, library=library).clear(0x123456)
         self.assertEqual(canvas.rgb_bytes(), bytes.fromhex("123456123456"))
         canvas.text(0, 0, "A", 0xFFFFFF)
@@ -73,6 +76,42 @@ class NativeLibraryTests(unittest.TestCase):
         self.assertEqual(sr.font_height(library=library), 16)
         with self.assertRaises(sr.IncompatibleLibraryError):
             canvas.text(0, 0, "A", 0xFFFFFF, font=sr.Font.COMPACT_7X14)
+        canvas.fill_convex([(0, 0), (2, 0), (2, 1)], 0xFFFFFF)
+        with self.assertRaisesRegex(
+            sr.IncompatibleLibraryError, "sr_fill_polygon.*0\\.4"
+        ):
+            canvas.fill_polygon([(0, 0), (2, 0), (2, 1)], 0xFFFFFF)
+
+    def test_polygon_fill_is_the_only_missing_04_symbol(self) -> None:
+        class WithoutPolygon:
+            def __init__(self, raw: object) -> None:
+                self.raw = raw
+
+            def __getattr__(self, name: str) -> object:
+                if name == "sr_fill_polygon":
+                    raise AttributeError(name)
+                return getattr(self.raw, name)
+
+        native = sr.default_library().raw
+        with patch(
+            "soft_raster._native.ctypes.CDLL", return_value=WithoutPolygon(native)
+        ):
+            older = sr.SoftRasterLibrary("pre-polygon.so")
+        with patch("soft_raster._native.ctypes.CDLL", return_value=native):
+            newer = sr.SoftRasterLibrary("with-polygon.so")
+        self.assertFalse(older.supports_polygon_fill)
+        self.assertTrue(newer.supports_rgb_pack)
+        self.assertTrue(newer.supports_polygon_fill)
+        square = [(0, 0), (2, 0), (2, 2), (0, 2)]
+        with sr.Canvas(2, 2, library=older) as canvas:
+            canvas.clear(0)
+            with self.assertRaises(sr.IncompatibleLibraryError) as caught:
+                canvas.fill_polygon(square, 0xFFFFFF)
+            self.assertIn("pre-polygon.so", str(caught.exception))
+            self.assertEqual(canvas[0, 0], 0xFF000000)
+        with sr.Canvas(2, 2, library=newer) as canvas:
+            canvas.clear(0).fill_polygon(square, 0xFFFFFF)
+            self.assertEqual(canvas[1, 1] & 0xFFFFFF, 0xFFFFFF)
 
 
 if __name__ == "__main__":

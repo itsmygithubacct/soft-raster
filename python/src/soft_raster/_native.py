@@ -78,7 +78,8 @@ class SoftRasterLibrary:
     ``path`` can be an absolute path or a dynamic-loader name. When omitted,
     the loader checks ``SOFT_RASTER_LIBRARY``, a bundled ``_libs`` directory,
     the conventional sibling source checkout, and finally the system loader.
-    Additive 0.4 RGB-packing and selectable-font APIs are feature-detected.
+    Additive 0.4 RGB-packing, selectable-font and polygon-fill APIs are
+    feature-detected.
     """
 
     abi_version = (0, 3)
@@ -243,7 +244,7 @@ class SoftRasterLibrary:
             [canvas, floats, floats, ctypes.c_size_t, color, floating],
             None,
         )
-        self._declare(
+        self.supports_polygon_fill = self._declare_optional(
             "sr_fill_polygon",
             [canvas, floats, floats, ctypes.c_size_t, color, floating],
             None,

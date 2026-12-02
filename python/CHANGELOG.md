@@ -3,7 +3,8 @@
 ## Unreleased
 
 - Add `Canvas.fill_polygon()`, binding `sr_fill_polygon()` for concave
-  outlines.
+  outlines. The symbol is feature-detected, so a 0.3 library still loads and
+  only `fill_polygon()` reports the compatibility error.
 - Feature-detect the additive native 0.4 API. Use direct `sr_pack_rgb()` for
   `rgb_bytes()`, `pack_rgb_into()`, and `ppm_bytes()` when available while
   retaining the compatible 0.3 RGBA conversion path.

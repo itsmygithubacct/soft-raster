@@ -46,8 +46,10 @@ python3 -m pip install .
 
 The wheel intentionally does not duplicate the native library. `soft-raster`
 remains the source of truth and can be upgraded independently within the
-supported API line. A 0.4 library enables direct RGB packing and selectable
-fonts; the binding retains its fixed-font and RGBA conversion paths for 0.3.
+supported API line. A 0.4 library enables direct RGB packing, selectable
+fonts and `fill_polygon`; the binding retains its fixed-font and RGBA
+conversion paths for 0.3, where `fill_polygon` raises
+`IncompatibleLibraryError`.
 
 ## Quick start
 
@@ -163,8 +165,9 @@ soft_raster.SOFT_RASTER_ABI   # minimum native API line, currently (0, 3)
 ```
 
 The C library predates a runtime version-query symbol, so compatibility is
-validated by its complete required symbol set. A missing symbol raises
-`IncompatibleLibraryError` at load time.
+validated by its complete required 0.3 symbol set. A missing required symbol
+raises `IncompatibleLibraryError` at load time; a missing additive 0.4 symbol
+raises it only when the method that needs it is called.
 
 ## License
 

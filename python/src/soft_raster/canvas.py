@@ -796,8 +796,16 @@ class Canvas:
         Filling is even-odd, so winding direction does not matter and a
         self-intersecting outline leaves its doubly-enclosed region empty.
         Spans are half-open, so polygons sharing an edge tile it exactly once.
+
+        Requires a native library that exports ``sr_fill_polygon`` (added
+        after 0.3); an older library raises ``IncompatibleLibraryError``.
         """
         self._require_open()
+        if not self._library.supports_polygon_fill:
+            raise IncompatibleLibraryError(
+                f"{self._library.path} does not export sr_fill_polygon; "
+                "soft-raster 0.4 or a compatible later API is required"
+            )
         coordinates: list[Point] = []
         for index, point in enumerate(points):
             try:
