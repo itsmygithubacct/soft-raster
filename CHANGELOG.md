@@ -65,6 +65,9 @@
 - Draw `sr_stroke_rect()` in one pass as the rectangle minus its inset.
   Translucent corners were blended twice, a zero-size rectangle still lit
   pixels, and a stroke wider than half the rectangle painted outside it.
+- Give a disc narrower than one pixel its rim coverage at an aligned center
+  in `sr_fill_circle()` instead of full opacity, and measure an empty
+  string as zero wide at every scale instead of saturating to `INT_MAX`.
 - Report a stream read failure in the `sr_load_ppm()` header with the
   failing read's `errno` (or `EIO`) instead of `EINVAL`, which now means
   only an invalid or truncated header.

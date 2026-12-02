@@ -266,6 +266,27 @@ test_fill_circle_rim_coverage(void)
     CHECK(red_at(&c, 11, 11) == 0);
     CHECK(red_at(&c, 4, 8) == red_at(&c, 11, 8));  /* symmetric */
     sr_canvas_free(&c);
+
+    /* a disc narrower than a pixel takes the rim coverage at an aligned
+     * center, 0.75 for r = 0.25, matching the equal-radii ellipse; only a
+     * real inner radius may grant full coverage */
+    {
+        sr_canvas e;
+
+        CHECK(sr_canvas_init(&c, 5, 5));
+        CHECK(sr_canvas_init(&e, 5, 5));
+        sr_fill_circle(&c, 2.5f, 2.5f, 0.25f, 0xffffffu, 1.0f);
+        sr_fill_ellipse(&e, 2.5f, 2.5f, 0.25f, 0.25f, 0xffffffu, 1.0f);
+        CHECK(px_at(&c, 2, 2) == 0xbfbfbfbfu);
+        CHECK(px_at(&e, 2, 2) == px_at(&c, 2, 2));
+        sr_canvas_free(&c);
+        sr_canvas_free(&e);
+
+        CHECK(sr_canvas_init(&c, 5, 5));
+        sr_fill_circle(&c, 2.5f, 2.5f, 0.5f, 0xffffffu, 1.0f);
+        CHECK(px_at(&c, 2, 2) == 0xffffffffu);   /* r_in == 0: rim gives 1 */
+        sr_canvas_free(&c);
+    }
     return true;
 }
 
@@ -683,6 +704,10 @@ test_text_metrics_and_glyph_bits(void)
 
     CHECK(sr_text_width("AB", 2) == 2 * SR_FONT_W * 2);
     CHECK(sr_text_width("", 1) == 0);
+    /* an empty string has no advance to saturate at any scale */
+    CHECK(sr_text_width("", INT_MAX) == 0);
+    CHECK(sr_text_width_in(SR_FONT_COMPACT_7X14, "", INT_MAX) == 0);
+    CHECK(sr_text_width("A", INT_MAX) == INT_MAX);
     CHECK(sr_text_width("A", 0) == SR_FONT_W);  /* scale clamps to 1 */
     CHECK(memcmp(sr_font_glyph('A'), glyph_a, sizeof glyph_a) == 0);
     CHECK(memcmp(sr_font_glyph(1u), sr_font_glyph('?'), SR_FONT_H) == 0);

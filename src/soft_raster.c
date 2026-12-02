@@ -452,7 +452,10 @@ void sr_fill_circle(sr_canvas *c, float cx, float cy, float r,
             float dx = (float)x + 0.5f - cx;
             float d2 = dx * dx + dy * dy;
             if (d2 >= r_out2) continue;
-            if (d2 <= r_in2) {
+            /* r_in2 is clamped to 0 for a subpixel disc, so the full
+             * branch needs a real inner radius or an aligned center would
+             * skip the rim coverage. */
+            if (r_in >= 0.0f && d2 <= r_in2) {
                 blend_px_unchecked(c, x, y, rgb, alpha);
             } else {
                 float cov = r_out - sqrtf(d2);
@@ -862,6 +865,7 @@ void sr_fill_polygon(sr_canvas *c, const float *xs, const float *ys,
 
 static int text_width_for(size_t length, int advance, int scale)
 {
+    if (length == 0u) return 0;   /* nothing to advance, at any scale */
     if (scale < 1) scale = 1;
     if (advance <= 0 || scale > INT_MAX / advance) return INT_MAX;
     {
