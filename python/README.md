@@ -134,7 +134,9 @@ All primitive coordinates are checked for finite values before crossing the C
 boundary. Text outside printable ASCII is rendered as `?`, matching the native
 font contract.
 
-Clipping can be persistent or scoped:
+Clipping can be persistent or scoped. It applies to pixel stores, primitives
+and text; `clear`, the sprite blits and `scale_canvas` ignore it and write
+anywhere inside the destination canvas:
 
 ```python
 frame.set_clip(10, 10, 100, 80)

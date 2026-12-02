@@ -1434,7 +1434,11 @@ bool sr_load_ppm(sr_canvas *c, const char *path)
         !parse_positive_int(token, &height) ||
         !ppm_token(file, token, sizeof token) ||
         !parse_positive_int(token, &maxval) || maxval != 255) {
-        failure = EINVAL;
+        /* A stream error is the filesystem's fault, not the image's; keep
+         * the errno the failing read left (EIO when it left none). */
+        const int read_error = errno;
+
+        failure = !ferror(file) ? EINVAL : read_error != 0 ? read_error : EIO;
         goto done;
     }
     if (!dimensions_ok(width, height, NULL)) {

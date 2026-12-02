@@ -11,8 +11,12 @@ duplicated at the top of every game's renderer. The blending math is kept
 identical, so frames drawn through this library match the original games
 byte for byte on an opaque canvas.
 
-The library is pure ISO C11 with no operating-system dependencies. Drawing is
-fully clipped to the active canvas clip. Canvas creation allocates its pixel
+The library is pure ISO C11 with no operating-system dependencies. Every
+write stays inside the canvas. Pixel stores, blends, shape primitives and
+text are further clipped to the active clip rectangle; `sr_clear()`, the
+sprite blits and the letterbox scaler ignore it and clip only to the
+destination bounds, so confine a sprite by choosing its position and size.
+Canvas creation allocates its pixel
 buffer, and polygons above 64 vertices allocate a temporary crossing array;
 ordinary drawing uses only canvas and stack memory.
 

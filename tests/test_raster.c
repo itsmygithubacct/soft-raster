@@ -648,6 +648,68 @@ test_text_outline_and_shadow(void)
     return true;
 }
 
+/* The active clip bounds pixel stores, primitives and text; sprite blits,
+ * sr_clear() and the letterbox scaler address the whole destination and
+ * clip only to its bounds.  Pin both halves of that documented contract. */
+static bool
+test_clip_scope_of_drawing_and_blits(void)
+{
+    sr_canvas dst, src;
+    const uint32_t base = 0xff112233u;
+
+    CHECK(sr_canvas_init(&src, 4, 1));
+    sr_clear(&src, 0xffffffu);
+    CHECK(sr_canvas_init(&dst, 4, 1));
+
+#define RESET_CLIPPED()                                                      \
+    do {                                                                      \
+        sr_canvas_reset_clip(&dst);                                           \
+        sr_clear(&dst, 0x112233u);                                            \
+        sr_canvas_set_clip(&dst, 0, 0, 1, 1);                                 \
+    } while (false)
+
+    /* clipped: only x = 0 may change */
+    RESET_CLIPPED();
+    sr_px(&dst, 2, 0, 0xffffffu);
+    sr_blend(&dst, 3, 0, 0xffffffu, 1.0f);
+    for (int x = 0; x < 4; x++) CHECK(px_at(&dst, x, 0) == base);
+    sr_fill_rect(&dst, 0.0f, 0.0f, 4.0f, 1.0f, 0xffffffu, 1.0f);
+    sr_text(&dst, 0.0f, -8.0f, "##", 0xffffffu, 1.0f, 1);
+    CHECK(px_at(&dst, 0, 0) == 0xffffffffu);
+    for (int x = 1; x < 4; x++) CHECK(px_at(&dst, x, 0) == base);
+
+    /* whole-destination: every pixel changes despite the clip */
+    RESET_CLIPPED();
+    sr_blit(&dst, &src, 0, 0);
+    for (int x = 0; x < 4; x++) CHECK(px_at(&dst, x, 0) == 0xffffffffu);
+    RESET_CLIPPED();
+    sr_blit_alpha(&dst, &src, 0, 0, 1.0f);
+    for (int x = 0; x < 4; x++) CHECK(px_at(&dst, x, 0) == 0xffffffffu);
+    RESET_CLIPPED();
+    sr_blit_tint(&dst, &src, 0, 0, 0xffffffu, 1.0f);
+    for (int x = 0; x < 4; x++) CHECK(px_at(&dst, x, 0) == 0xffffffffu);
+    RESET_CLIPPED();
+    sr_blit_scaled(&dst, &src, 0, 0, 4, 1, 1.0f);
+    for (int x = 0; x < 4; x++) CHECK(px_at(&dst, x, 0) == 0xffffffffu);
+    RESET_CLIPPED();
+    sr_blit_transformed(&dst, &src, 0, 0, SR_TRANSFORM_FLIP_HORIZONTAL,
+                        1.0f, false, 0u);
+    for (int x = 0; x < 4; x++) CHECK(px_at(&dst, x, 0) == 0xffffffffu);
+    RESET_CLIPPED();
+    sr_scale_canvas(&dst, &src);
+    for (int x = 0; x < 4; x++) CHECK(px_at(&dst, x, 0) == 0xffffffffu);
+    RESET_CLIPPED();
+    sr_clear(&dst, 0xffffffu);
+    for (int x = 0; x < 4; x++) CHECK(px_at(&dst, x, 0) == 0xffffffffu);
+#undef RESET_CLIPPED
+
+    /* the clip survives those calls for later primitives */
+    CHECK(dst.clip_x0 == 0 && dst.clip_x1 == 1);
+    sr_canvas_free(&src);
+    sr_canvas_free(&dst);
+    return true;
+}
+
 static bool
 test_blit_clipping_all_edges(void)
 {
@@ -1221,6 +1283,20 @@ test_ppm_round_trip(void)
     CHECK(!sr_load_ppm(&loaded, invalid_path));
     CHECK(errno == EINVAL);
     CHECK(remove(invalid_path) == 0);
+    file = fopen(invalid_path, "wb");
+    CHECK(file != NULL);
+    CHECK(fputs("P6\n2", file) >= 0);   /* header truncated mid-token */
+    CHECK(fclose(file) == 0);
+    errno = 0;
+    CHECK(!sr_load_ppm(&loaded, invalid_path));
+    CHECK(errno == EINVAL);
+    CHECK(remove(invalid_path) == 0);
+    /* A directory fails its first header read (or its open): the stream
+     * error must surface instead of the malformed-image code. */
+    errno = 0;
+    CHECK(!sr_load_ppm(&loaded, "build"));
+    CHECK(errno != 0 && errno != EINVAL);
+    CHECK(loaded.px == NULL && loaded.w == 0 && loaded.h == 0);
     errno = 0;
     CHECK(!sr_load_ppm(&loaded, "build/does-not-exist.ppm"));
     CHECK(errno == ENOENT);
@@ -1673,6 +1749,8 @@ main(void)
         {"fill_polygon alpha", test_fill_polygon_alpha},
         {"text metrics and glyph bits", test_text_metrics_and_glyph_bits},
         {"text outline and shadow", test_text_outline_and_shadow},
+        {"clip scope of drawing and blits",
+         test_clip_scope_of_drawing_and_blits},
         {"blit clipping at all edges", test_blit_clipping_all_edges},
         {"overlapping blit", test_overlapping_blit},
         {"blit alpha and tint", test_blit_alpha_and_tint},

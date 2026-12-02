@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import errno
 import tempfile
 import unittest
 
@@ -121,6 +122,15 @@ class PackingAndImageTests(unittest.TestCase):
                 sr.Canvas.from_ppm(invalid)
             with self.assertRaises(FileNotFoundError):
                 sr.Canvas.from_ppm(root / "missing.ppm")
+            invalid.write_bytes(b"P6\n2")
+            with self.assertRaises(sr.ImageFormatError):
+                sr.Canvas.from_ppm(invalid)
+            # A directory opens as a stream on Linux and then fails its first
+            # header read: that is a filesystem error, not a malformed image.
+            with self.assertRaises(OSError) as caught:
+                sr.Canvas.from_ppm(root)
+            self.assertNotIsInstance(caught.exception, sr.ImageFormatError)
+            self.assertNotEqual(caught.exception.errno, errno.EINVAL)
             with self.assertRaises(OSError):
                 canvas.write_ppm(root / "missing" / "image.ppm")
 

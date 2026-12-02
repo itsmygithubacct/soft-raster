@@ -59,6 +59,12 @@
 - Choose the letterbox fit in `sr_scale_canvas()` by comparing exact aspect
   cross products. Dividing first floored the width scale and stretched, for
   example, an 8x1 source across a whole 15x1 destination.
+- Report a stream read failure in the `sr_load_ppm()` header with the
+  failing read's `errno` (or `EIO`) instead of `EINVAL`, which now means
+  only an invalid or truncated header.
+- Document that the clip rectangle bounds pixel stores, primitives and text,
+  while `sr_clear()`, the sprite blits and `sr_scale_canvas()` clip only to
+  the destination bounds.
 
 ## 0.3.0 - 2026-07-22
 

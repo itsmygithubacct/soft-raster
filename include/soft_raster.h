@@ -85,6 +85,12 @@ enum {
  * never frees wrapped memory; either way it resets *c to an empty canvas.
  * Initialize or wrap only an empty/uninitialized canvas; free a live canvas
  * before reusing the struct, because replacing it does not release old pixels.
+ *
+ * sr_canvas_set_clip() limits sr_px(), sr_blend(), the shape primitives and
+ * text to the intersection of the rectangle with the canvas;
+ * sr_canvas_reset_clip() restores the whole canvas.  sr_clear(), the sprite
+ * blits and sr_scale_canvas() ignore the clip rectangle and write anywhere
+ * within the destination bounds.
  */
 bool sr_canvas_init(sr_canvas *c, int w, int h);
 void sr_canvas_wrap(sr_canvas *c, uint32_t *mem, int w, int h);
@@ -233,7 +239,8 @@ void sr_text_shadow(sr_canvas *c, float x, float y, const char *s,
 
 /*
  * Blits.  (x, y) is the destination of the source's top-left corner; every
- * blit clips against the destination bounds.
+ * blit clips against the destination bounds and ignores the clip rectangle
+ * set by sr_canvas_set_clip().
  *
  * - sr_blit: verbatim pixel copy, alpha byte included; source coverage is
  *   ignored.

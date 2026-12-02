@@ -541,6 +541,11 @@ class Canvas:
         return result
 
     def set_clip(self, x: int, y: int, width: int, height: int) -> "Canvas":
+        """Limit pixel stores, primitives and text to a rectangle.
+
+        ``clear``, the sprite blits and ``scale_canvas`` ignore the clip and
+        write anywhere inside this canvas.
+        """
         self._require_open()
         self._library.raw.sr_canvas_set_clip(
             ctypes.byref(self._canvas),
