@@ -50,8 +50,12 @@ $(EXAMPLE_BIN): examples/demo.c $(STATIC_LIB) | $(BUILD_DIR)
 $(BENCH_BIN): benchmarks/bench_raster.c $(STATIC_LIB) | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(STATIC_LIB) $(LDFLAGS) $(LDLIBS) -o $@
 
-test: $(TEST_BIN)
+# The Python binding's suite runs with the C one: its tests guard the
+# loader's symbol contract and the canvas API built on the native library.
+test: $(TEST_BIN) $(SHARED_LIB)
 	$(TEST_BIN)
+	cd python && PYTHONPATH=src SOFT_RASTER_LIBRARY=$(abspath $(SHARED_LIB)) \
+		python3 -B -m unittest discover -s tests
 
 benchmark: $(BENCH_BIN)
 	$(BENCH_BIN)
