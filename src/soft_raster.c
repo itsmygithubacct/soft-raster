@@ -662,6 +662,35 @@ static void draw_glyph(sr_canvas *c, double x, double y,
                        const unsigned char *glyph, uint32_t rgb, float alpha,
                        int scale, int height)
 {
+    /* Alpha 1 replaces the pixel. Store it directly instead of running the
+     * coverage blend once per lit pixel. The covered cells match the blend. */
+    if (alpha >= 1.0f) {
+        const uint32_t packed = 0xff000000u | (rgb & 0x00ffffffu);
+        for (int gy = 0; gy < height; gy++) {
+            const unsigned row = glyph[gy];
+            const double top = y + (double)gy * (double)scale;
+            const double bottom = top + (double)scale;
+            const int y0 = clip_lo(top, c->clip_y0, c->clip_y1);
+            const int y1 = clip_hi(bottom, c->clip_y0, c->clip_y1);
+
+            if (y0 >= y1) continue;
+            for (int gx = 0; gx < SR_FONT_W; gx++) {
+                int x0;
+                int x1;
+                const double left = x + (double)gx * (double)scale;
+                const double right = left + (double)scale;
+
+                if (!((row >> (7 - gx)) & 1u)) continue;
+                x0 = clip_lo(left, c->clip_x0, c->clip_x1);
+                x1 = clip_hi(right, c->clip_x0, c->clip_x1);
+                for (int py = y0; py < y1; ++py) {
+                    uint32_t *line = c->px + (size_t)py * (size_t)c->w;
+                    for (int px = x0; px < x1; ++px) line[px] = packed;
+                }
+            }
+        }
+        return;
+    }
     for (int gy = 0; gy < height; gy++) {
         const unsigned row = glyph[gy];
         const double top = y + (double)gy * (double)scale;

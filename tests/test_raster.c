@@ -609,6 +609,12 @@ test_text_metrics_and_glyph_bits(void)
     CHECK(memcmp(c.px, c2.px, (size_t)16 * 20 * sizeof(uint32_t)) == 0);
     sr_canvas_free(&c2);
 
+    /* translucent glyphs still blend; they must not take the opaque store */
+    sr_clear(&c, 0x000000u);
+    sr_text(&c, 0.0f, 0.0f, "A", 0xffffffu, 0.5f, 1);
+    CHECK(red_at(&c, 3, 4) != 0);
+    CHECK(red_at(&c, 3, 4) != 255);
+
     /* scale 2 doubles each glyph pixel */
     sr_clear(&c, 0x000000u);
     sr_text(&c, 0.0f, 0.0f, "A", 0xffffffu, 1.0f, 2);
