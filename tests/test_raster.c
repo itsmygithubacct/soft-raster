@@ -8,6 +8,10 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifndef SR_TEST_DIR
+#define SR_TEST_DIR "build"
+#endif
+
 #define CHECK(condition)                                                      \
     do {                                                                      \
         if (!(condition)) {                                                   \
@@ -1265,8 +1269,8 @@ test_selectable_faces(void)
 static bool
 test_ppm_round_trip(void)
 {
-    const char *path = "build/test-roundtrip.ppm";
-    const char *invalid_path = "build/test-invalid.ppm";
+    const char *path = SR_TEST_DIR "/test-roundtrip.ppm";
+    const char *invalid_path = SR_TEST_DIR "/test-invalid.ppm";
     sr_canvas c;
     FILE *file;
     char magic[3] = {0};
@@ -1319,7 +1323,7 @@ test_ppm_round_trip(void)
     CHECK(errno == EINVAL);
     CHECK(remove(invalid_path) == 0);
     errno = 0;
-    CHECK(!sr_load_ppm(&loaded, "build/does-not-exist.ppm"));
+    CHECK(!sr_load_ppm(&loaded, SR_TEST_DIR "/does-not-exist.ppm"));
     CHECK(errno == ENOENT);
     CHECK(loaded.px == NULL && loaded.w == 0 && loaded.h == 0);
     CHECK(loaded.clip_x0 == 0 && loaded.clip_y0 == 0 &&
@@ -1734,6 +1738,217 @@ test_scale_canvas_clear_and_alias_cases(void)
     return true;
 }
 
+/* Keep a deliberately scalar reference for the scanline shortcuts. */
+static uint32_t draw_next(uint32_t *state)
+{
+    *state = *state * UINT32_C(1664525) + UINT32_C(1013904223);
+    return *state;
+}
+
+static float draw_sample(uint32_t *state, int limit)
+{
+    return (float)(draw_next(state) >> 8) * (float)limit / 16777216.0f;
+}
+
+static bool
+test_round_rect_and_span_reference(void)
+{
+    enum { W = 47, H = 33 };
+    uint32_t actual[W * H], expected[W * H];
+    sr_canvas a, b;
+    uint32_t seed = 4841;
+    sr_canvas_wrap(&a, actual, W, H);
+    sr_canvas_wrap(&b, expected, W, H);
+    for (int n = 0; n < 5400; ++n) {
+        for (int i = 0; i < W * H; ++i)
+            actual[i] = expected[i] = draw_next(&seed);
+        float x = draw_sample(&seed, 58) - 21.0f;
+        float y = draw_sample(&seed, 45) - 16.0f;
+        float w = draw_sample(&seed, 68);
+        float h = draw_sample(&seed, 52);
+        float radius = draw_sample(&seed, 38) - 4.0f;
+        float stroke = draw_sample(&seed, 11) - 1.0f;
+        float alpha = n % 4 == 0 ? 1.0f : draw_sample(&seed, 2);
+        uint32_t rgb = draw_next(&seed);
+
+        if (n % 5 == 0) {
+            x = floorf(x) + 0.5f;
+            y = floorf(y);
+            radius = (float)(n % 7);
+            stroke = 1.0f;
+        }
+        if (n % 19 == 0) {
+            x = -1.0e6f;
+            w = 1.0e6f + 22.625f;
+        }
+        if (n % 7 == 0) w = 0.28f;
+        int x0 = n % 11;
+        int y0 = n % 9;
+        sr_canvas_set_clip(&a, x0, y0, W - x0 - n % 4, H - y0 - n % 3);
+        sr_canvas_set_clip(&b, x0, y0, W - x0 - n % 4, H - y0 - n % 3);
+        float ex = w * 0.5f, ey = h * 0.5f;
+        float cx = x + ex, cy = y + ey;
+        float r = fminf(fmaxf(0.0f, radius), fminf(ex, ey));
+        float band = fmaxf(stroke * 0.5f, 0.5f);
+        if (n % 3 == 0)
+            sr_fill_round_rect(&a, x, y, w, h, radius, rgb, alpha);
+        else if (n % 3 == 1)
+            sr_stroke_round_rect(&a, x, y, w, h, radius, stroke, rgb, alpha);
+        else
+            sr_fill_span(&a, x, x + w, (n / 3) % H, rgb, alpha);
+
+        for (int py = b.clip_y0; py < b.clip_y1; ++py)
+            for (int px = b.clip_x0; px < b.clip_x1; ++px) {
+                if (n % 3 == 2) {
+                    if (py != (n / 3) % H) continue;
+                    float cover = fminf((float)(px + 1), x + w) -
+                                  fmaxf((float)px, x);
+                    sr_blend(&b, px, py, rgb, fminf(alpha, 1.0f) * cover);
+                    continue;
+                }
+                if (w <= 0.0f || h <= 0.0f) continue;
+                float qx = fabsf((float)px + 0.5f - cx) - (ex - r);
+                float qy = fabsf((float)py + 0.5f - cy) - (ey - r);
+                float dx = fmaxf(qx, 0.0f);
+                float dy = fmaxf(qy, 0.0f);
+                float d = sqrtf(dx * dx + dy * dy) +
+                          fminf(fmaxf(qx, qy), 0.0f) - r;
+                float cov = n % 3 == 0 ? 0.5f - d : 0.5f - (fabsf(d) - band);
+                sr_blend(&b, px, py, rgb, fminf(cov, 1.0f) * alpha);
+            }
+        if (memcmp(actual, expected, sizeof actual)) {
+            (void)fprintf(stderr, "coverage mismatch on case %d\n", n);
+            return false;
+        }
+    }
+    sr_fill_span(&a, -INFINITY, 30, 8, 0, 1);
+    sr_fill_span(&a, 2, NAN, 8, 0, 1);
+    sr_fill_span(&a, 42, 3, 8, 0, 1);
+    sr_fill_span(&a, 0, W, INT_MIN, 0, 1);
+    sr_fill_span(&a, 0, W, 8, 0, NAN);
+    sr_fill_round_rect(&a, FLT_MAX, 1, FLT_MAX, 25, 9, 0, 1);
+    CHECK(!memcmp(actual, expected, sizeof actual));
+    return true;
+}
+
+static bool
+test_coverage_products(void)
+{
+    uint32_t input[256], out[256];
+    sr_canvas src, dst;
+    sr_canvas_wrap(&src, input, 256, 1);
+    sr_canvas_wrap(&dst, out, 256, 1);
+    for (uint32_t i = 0; i <= 255; ++i)
+        input[i] = i * UINT32_C(0x01010101);
+    for (uint32_t g = 0; g <= 255; ++g) {
+        for (uint32_t i = 0; i <= 255; ++i) out[i] = 0xac986700u;
+        sr_blit_alpha(&dst, &src, 0, 0, (float)g / 255.0f);
+        for (uint32_t i = 0; i <= 255; ++i) {
+            uint32_t a = (i * g) / 255u, inv = 255u - a;
+            uint32_t ref = ((a + 172u * inv / 255u) << 24) |
+                           ((a + 152u * inv / 255u) << 16) |
+                           ((a + 103u * inv / 255u) << 8) | a;
+            CHECK(out[i] == ref);
+        }
+        for (uint32_t i = 0; i <= 255; ++i) out[i] = 0xac986700u;
+        sr_blit_tint(&dst, &src, 0, 0, 0x3f5ab0u, (float)g / 255.0f);
+        for (uint32_t i = 0; i <= 255; ++i) {
+            uint32_t a = (i * g) / 255u, inv = 255u - a;
+            uint32_t ref = ((a + 172u * inv / 255u) << 24) |
+                           (((63u * a + 152u * inv) / 255u) << 16) |
+                           (((90u * a + 103u * inv) / 255u) << 8) |
+                           (176u * a / 255u);
+            CHECK(out[i] == ref);
+        }
+    }
+    return true;
+}
+
+static bool
+test_clipped_sprite_regions(void)
+{
+    uint32_t atlas[16], pixels[25], reference[25];
+    sr_canvas src, dst, expected;
+    sr_canvas_wrap(&src, atlas, 4, 4);
+    sr_canvas_wrap(&dst, pixels, 5, 5);
+    sr_canvas_wrap(&expected, reference, 5, 5);
+    for (uint32_t i = 0; i < 16; ++i)
+        atlas[i] = 0xff010203u + i * 0x000d0809u;
+    atlas[6] = 0x80273a48u;
+    sr_canvas_set_clip(&src, 0, 0, 1, 1); /* Does not constrain a read. */
+
+    static const int cases[][6] = {
+        {0, 0, 1, 1, 2, 2}, {-1, -1, 1, 1, 2, 2},
+        {1, 2, -1, -2, 4, 4}, {-2, -2, -1, -1, 7, 7},
+        {4, 4, 0, 0, 3, 2}, {-1, 0, 2, 1, INT_MAX, INT_MAX},
+        {2, 2, 4, 0, 3, 2}, {0, 5, 0, 0, 3, 2}, {2, 1, 0, 0, 0, 1},
+        {0, 0, INT_MIN, 1, INT_MAX, 2}, {INT_MAX, INT_MIN, 0, 0, 4, 4},
+        {-1, 1, -1, 1, 4, -1}, {0, 0, 0, 0, INT_MAX, INT_MAX}
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i)
+        for (int clipped = 0; clipped <= 1; ++clipped) {
+            int x = cases[i][0], y = cases[i][1];
+            int sx = cases[i][2], sy = cases[i][3];
+            int w = cases[i][4], h = cases[i][5];
+            float alpha = clipped ? 0.65f : 1.0f;
+            sr_canvas_set_clip(&dst, clipped, clipped,
+                               5 - 2 * clipped, 5 - 2 * clipped);
+            for (int k = 0; k < 25; ++k)
+                pixels[k] = reference[k] = 0x7e123456u;
+            sr_blit_alpha_region(&dst, &src, x, y, sx, sy, w, h, alpha);
+            for (int dy = dst.clip_y0; dy < dst.clip_y1; ++dy)
+                for (int dx = dst.clip_x0; dx < dst.clip_x1; ++dx) {
+                    int64_t u = (int64_t)dx - x, v = (int64_t)dy - y;
+                    if (u < 0 || v < 0 || u >= w || v >= h ||
+                        sx + u < 0 || sy + v < 0 || sx + u >= 4 || sy + v >= 4)
+                        continue;
+                    sr_canvas cell;
+                    sr_canvas_wrap(&cell, &atlas[(sy + v) * 4 + sx + u], 1, 1);
+                    sr_blit_alpha(&expected, &cell, dx, dy, alpha);
+                }
+            CHECK(memcmp(reference, pixels, sizeof pixels) == 0);
+        }
+    sr_canvas alias = dst;
+    sr_blit_alpha_region(&dst, &dst, 1, 1, 0, 0, 4, 4, 1);
+    sr_blit_alpha_region(&dst, &alias, 2, 1, 0, 0, 4, 4, 1);
+    sr_blit_alpha_region(&dst, &src, 1, 1, 0, 0, 4, 4, NAN);
+    sr_blit_alpha_region(&dst, NULL, 1, 1, 0, 0, 4, 4, 1);
+    CHECK(memcmp(reference, pixels, sizeof pixels) == 0);
+    return true;
+}
+
+static bool
+test_additive_light(void)
+{
+    sr_canvas dst, src;
+    uint32_t pixels[25], input[9], backup[25];
+    sr_canvas_wrap(&dst, pixels, 5, 5);
+    sr_canvas_wrap(&src, input, 3, 3);
+    for (int i = 0; i < 25; ++i) pixels[i] = 0x77f0a030u;
+    for (int i = 0; i < 9; ++i) input[i] = 0x002041f1u;
+    sr_canvas_set_clip(&dst, 1, 1, 3, 3);
+    sr_blit_add(&dst, &src, 0, 0, 0.5f);
+    CHECK(pixels[6] == 0x77ffc0a8u && pixels[0] == 0x77f0a030u);
+    CHECK(pixels[8] == 0x77f0a030u && pixels[12] == 0x77ffc0a8u);
+    sr_blend_add(&dst, 2, 2, 0x93f322ffu, 1.5f);
+    CHECK(pixels[12] == 0x77ffe2ffu);
+    sr_canvas_reset_clip(&dst);
+    memset(pixels, 0, sizeof pixels);
+    sr_glow_add(&dst, 2.5f, 2.5f, 2.0f, 0x00804010u, 1.0f);
+    CHECK(pixels[12] == 0x00804010u);
+    CHECK(pixels[13] == 0x00482409u && pixels[13] == pixels[7]);
+    CHECK(pixels[6] == 0x00201004u && pixels[14] == 0);
+    memcpy(backup, pixels, sizeof pixels);
+    sr_blit_add(&dst, &dst, -1, -1, 1.0f);
+    sr_blit_add(&dst, &src, INT_MIN, INT_MAX, 1.0f);
+    sr_blit_add(&dst, &src, 1, 1, NAN);
+    sr_glow_add(&dst, 0, 0, INFINITY, 0xffffffu, 1);
+    sr_glow_add(&dst, 0, NAN, 12, 0xffffffu, 1);
+    sr_blend_add(&dst, 0, 0, 0xffffffu, NAN);
+    CHECK(!memcmp(backup, pixels, sizeof pixels));
+    return true;
+}
+
 typedef bool (*test_function)(void);
 
 typedef struct test_case {
@@ -1752,6 +1967,10 @@ main(void)
          test_nonfinite_overflow_and_degenerate_inputs},
         {"clipped pixel stores", test_clipped_pixel_stores},
         {"blend math", test_blend_math},
+        {"rounded geometry and spans match scalar coverage", test_round_rect_and_span_reference},
+        {"all byte products in alpha blits", test_coverage_products},
+        {"clipped sprite regions", test_clipped_sprite_regions},
+        {"additive light", test_additive_light},
         {"color helpers", test_color_helpers},
         {"fill_rect edge coverage", test_fill_rect_edge_coverage},
         {"fill_circle rim coverage", test_fill_circle_rim_coverage},

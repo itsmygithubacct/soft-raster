@@ -58,6 +58,7 @@ the library.
 | Canvas | `sr_canvas_init`, `sr_canvas_wrap`, `sr_canvas_free`, `sr_canvas_set_clip`, `sr_canvas_reset_clip` |
 | Pixels and packing | `sr_clear`, `sr_px`, `sr_blend`, `sr_pack_rgba`, `sr_pack_rgb` |
 | Shapes | `sr_fill_rect`, `sr_stroke_rect`, `sr_fill_circle`, `sr_fill_ellipse`, `sr_ring`, `sr_line`, `sr_fill_triangle`, `sr_fill_convex`, `sr_fill_polygon` |
+| Sprites and spans | `sr_blit_alpha_region`, `sr_fill_span`, `sr_blend_add`, `sr_glow_add`, `sr_blit_add` |
 | Graph primitives | `sr_polyline`, `sr_fill_polygon_aa`, `sr_fill_round_rect`, `sr_stroke_round_rect`, `sr_flatten_cubic` |
 | Text | `sr_text`, `sr_text_center`, `sr_text_outlined`, `sr_text_shadow`, the `sr_*_in` face-selecting variants, `sr_text_width_in` |
 | Blits and scaling | `sr_blit`, `sr_blit_alpha`, `sr_blit_tint`, `sr_blit_scaled`, `sr_blit_transformed`, `sr_scale_canvas` |

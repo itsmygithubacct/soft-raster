@@ -111,6 +111,19 @@ void sr_clear(sr_canvas *c, uint32_t rgb);
 void sr_px(sr_canvas *c, int x, int y, uint32_t rgb);
 void sr_blend(sr_canvas *c, int x, int y, uint32_t rgb, float alpha);
 
+/* Cover [x0, x1) on a single row. Fractional endpoints receive
+ * proportional coverage. Alpha is clamped before applying coverage. */
+void sr_fill_span(sr_canvas *c, float x0, float x1, int y,
+                  uint32_t rgb, float alpha);
+
+/* Add light to RGB with per-channel saturation. The destination alpha
+ * is unchanged. Intensity is clamped to [0,1] then truncated to 1/256
+ * steps. The glow falls off as (1 - distance^2 / radius^2)^2 inside
+ * its radius. A radius below half a pixel draws nothing. */
+void sr_blend_add(sr_canvas *c, int x, int y, uint32_t rgb, float intensity);
+void sr_glow_add(sr_canvas *c, float cx, float cy, float radius,
+                 uint32_t rgb, float intensity);
+
 /*
  * Primitives.  Coordinates are floats measured in pixels; edges that fall
  * between pixel centers receive fractional-coverage anti-aliasing.
@@ -359,12 +372,23 @@ void sr_text_shadow(sr_canvas *c, float x, float y, const char *s,
  *
  * Source and destination storage must not overlap for scaled, transformed,
  * or letterbox blits; passing the same pixel storage as both makes these
- * calls a no-op. The three unscaled blits support overlap within the same
- * canvas.
+ * calls a no-op. sr_blit, sr_blit_alpha and sr_blit_tint support
+ * overlap within the same canvas.
  */
 void sr_blit(sr_canvas *dst, const sr_canvas *src, int x, int y);
 void sr_blit_alpha(sr_canvas *dst, const sr_canvas *src, int x, int y,
                    float alpha);
+/* Composite the source rectangle at (x, y). Source bounds and the
+ * destination clip rectangle trim the copy without shifting its origin.
+ * A source clip only affects drawing into src. Use non-overlapping
+ * buffers. An identical pixel pointer leaves the destination unchanged. */
+void sr_blit_alpha_region(sr_canvas *dst, const sr_canvas *src, int x, int y,
+                          int sx, int sy, int sw, int sh, float alpha);
+/* Add the source RGB as light with sr_blend_add's arithmetic. Black
+ * contributes nothing. This uses the same clipping and storage rules
+ * as sr_blit_alpha_region. */
+void sr_blit_add(sr_canvas *dst, const sr_canvas *src, int x, int y,
+                 float intensity);
 void sr_blit_tint(sr_canvas *dst, const sr_canvas *src, int x, int y,
                   uint32_t rgb, float alpha);
 void sr_blit_scaled(sr_canvas *dst, const sr_canvas *src, int x, int y,

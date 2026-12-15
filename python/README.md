@@ -6,6 +6,12 @@ software rasterizer shared by the terminal-lander family of games. It exposes
 the complete soft-raster 0.3 API and feature-detects additive 0.4 APIs without
 a Python extension module or runtime Python dependencies.
 
+Check `sr.default_library().supports_sprite_ops` for
+`Canvas.blit_alpha_region`, `fill_span`, `blend_add`, `glow_add` and
+`blit_add`. The [C API guide](../docs/api.md#blits-and-scaling) documents the
+pixel arithmetic and clipping. The methods raise `IncompatibleLibraryError`
+on earlier native builds. Other operations remain available.
+
 Python owns each canvas buffer and gives its address to C with
 `sr_canvas_wrap()`. Drawing remains native, while Python
 gets direct mutable pixel and byte views. Those exported views remain valid

@@ -652,6 +652,56 @@ class Canvas:
         )
         return self
 
+    def _require_sprite_ops(self) -> None:
+        self._require_open()
+        if not self._library.supports_sprite_ops:
+            raise IncompatibleLibraryError(
+                f"{self._library.path} does not export sprite regions, spans and light"
+            )
+
+    def fill_span(
+        self, x0: float, x1: float, y: int, value: ColorLike, alpha: float = 1.0
+    ) -> "Canvas":
+        """Cover the half-open interval [x0, x1) on row y."""
+        self._require_sprite_ops()
+        self._library.raw.sr_fill_span(
+            ctypes.byref(self._canvas),
+            _floating(x0, "x0", coordinate=True),
+            _floating(x1, "x1", coordinate=True),
+            _integer(y, "y"),
+            color(value),
+            _floating(alpha, "alpha"),
+        )
+        return self
+
+    def blend_add(
+        self, x: int, y: int, value: ColorLike, intensity: float = 1.0
+    ) -> "Canvas":
+        """Add light at one pixel, preserving its alpha."""
+        self._require_sprite_ops()
+        x, y = self._point(x, y)
+        self._library.raw.sr_blend_add(
+            ctypes.byref(self._canvas), x, y, color(value),
+            _floating(intensity, "intensity"),
+        )
+        return self
+
+    def glow_add(
+        self, cx: float, cy: float, radius: float, value: ColorLike,
+        intensity: float = 1.0,
+    ) -> "Canvas":
+        """Add a radial glow to the canvas RGB channels."""
+        self._require_sprite_ops()
+        self._library.raw.sr_glow_add(
+            ctypes.byref(self._canvas),
+            _floating(cx, "cx", coordinate=True),
+            _floating(cy, "cy", coordinate=True),
+            _floating(radius, "radius", coordinate=True),
+            color(value),
+            _floating(intensity, "intensity"),
+        )
+        return self
+
     def fill_rect(
         self,
         x: float,
@@ -1171,6 +1221,39 @@ class Canvas:
             _integer(x, "x"),
             _integer(y, "y"),
             _floating(alpha, "alpha"),
+        )
+        return self
+
+    def blit_alpha_region(
+        self, source: "Canvas", x: int, y: int, sx: int, sy: int,
+        width: int, height: int, alpha: float = 1.0,
+    ) -> "Canvas":
+        """Composite a source rectangle at (x, y) from a distinct canvas."""
+        self._require_sprite_ops()
+        self._library.raw.sr_blit_alpha_region(
+            ctypes.byref(self._canvas),
+            ctypes.byref(self._source(source)),
+            _integer(x, "x"),
+            _integer(y, "y"),
+            _integer(sx, "sx"),
+            _integer(sy, "sy"),
+            _integer(width, "width"),
+            _integer(height, "height"),
+            _floating(alpha, "alpha"),
+        )
+        return self
+
+    def blit_add(
+        self, source: "Canvas", x: int, y: int, intensity: float = 1.0
+    ) -> "Canvas":
+        """Add light from a distinct canvas, preserving destination alpha."""
+        self._require_sprite_ops()
+        self._library.raw.sr_blit_add(
+            ctypes.byref(self._canvas),
+            ctypes.byref(self._source(source)),
+            _integer(x, "x"),
+            _integer(y, "y"),
+            _floating(intensity, "intensity"),
         )
         return self
 

@@ -287,6 +287,49 @@ static int clip_hi(double v, int lower, int upper)
 
 /* ------------------------------------------------------------ primitives */
 
+static void add_px(uint32_t *to, uint32_t rgb, int gain)
+{
+    uint32_t d = *to;
+    uint32_t k = (uint32_t)gain;
+    uint32_t r = ((d >> 16) & 255u) + ((((rgb >> 16) & 255u) * k) >> 8);
+    uint32_t g = ((d >> 8) & 255u) + ((((rgb >> 8) & 255u) * k) >> 8);
+    uint32_t b = (d & 255u) + (((rgb & 255u) * k) >> 8);
+    *to = (d & 0xff000000u) | ((r > 255u ? 255u : r) << 16) |
+          ((g > 255u ? 255u : g) << 8) | (b > 255u ? 255u : b);
+}
+
+void sr_blend_add(sr_canvas *c, int x, int y, uint32_t rgb, float intensity)
+{
+    if (!canvas_ok(c) || x < c->clip_x0 || x >= c->clip_x1 ||
+        y < c->clip_y0 || y >= c->clip_y1 || !(intensity > 0.0f)) return;
+    int gain = (int)(clampf(intensity, 0.0f, 1.0f) * 256.0f);
+    add_px(c->px + (size_t)y * (size_t)c->w + x, rgb, gain);
+}
+
+void sr_glow_add(sr_canvas *c, float cx, float cy, float radius,
+                 uint32_t rgb, float intensity)
+{
+    if (!canvas_ok(c) || !isfinite(cx) || !isfinite(cy) ||
+        !isfinite(radius) || radius < 0.5f || !(intensity > 0.0f)) return;
+    int x0 = clip_lo(cx - radius, c->clip_x0, c->clip_x1);
+    int x1 = clip_hi(cx + radius, c->clip_x0, c->clip_x1);
+    int y0 = clip_lo(cy - radius, c->clip_y0, c->clip_y1);
+    int y1 = clip_hi(cy + radius, c->clip_y0, c->clip_y1);
+    float inv = 1.0f / radius;
+    intensity = clampf(intensity, 0.0f, 1.0f);
+    for (int y = y0; y < y1; ++y) {
+        float dy = ((float)y + 0.5f - cy) * inv;
+        uint32_t *row = c->px + (size_t)y * (size_t)c->w;
+        for (int x = x0; x < x1; ++x) {
+            float dx = ((float)x + 0.5f - cx) * inv;
+            float d2 = dx * dx + dy * dy;
+            if (d2 >= 1.0f) continue;
+            float f = 1.0f - d2;
+            add_px(row + x, rgb, (int)(f * f * intensity * 256.0f));
+        }
+    }
+}
+
 /* Fractional-coverage span of sr_fill_rect: the exact per-pixel formula. */
 static void fill_rect_span(sr_canvas *c, int px0, int px1, int py,
                            float x, float xe, uint32_t rgb,
@@ -315,12 +358,47 @@ static void fill_interior_span(sr_canvas *c, int px0, int px1, int py,
         return;
     }
     {
-        const int ai = coverage_ai(alpha);
+        /* Blend two independent 16-bit lanes per word. Each weighted
+         * sum is at most 255 * 256. Green shares a word with alpha,
+         * including on initially transparent canvases. */
+        const uint32_t mask = UINT32_C(0x00ff00ff);
+        const uint32_t ai = (uint32_t)coverage_ai(alpha);
+        const uint32_t inv = 256u - ai;
+        const uint32_t rb = (rgb & mask) * ai;
+        const uint32_t ag = (UINT32_C(0x00ff0000) | ((rgb >> 8) & 255u)) * ai;
+        uint32_t *row = c->px + (size_t)py * (size_t)c->w;
 
-        if (ai <= 0) return;
-        for (int px = px0; px < px1; px++)
-            blend_px_ai(c, px, py, rgb, ai);
+        if (!ai) return;
+        for (int px = px0; px < px1; ++px) {
+            uint32_t d = row[px];
+            uint32_t out_rb = (d & mask) * inv + rb;
+            uint32_t out_ag = ((d >> 8) & mask) * inv + ag;
+            row[px] = ((out_rb >> 8) & mask) | (out_ag & (mask << 8));
+        }
     }
+}
+
+void sr_fill_span(sr_canvas *c, float x0, float x1, int y,
+                  uint32_t rgb, float alpha)
+{
+    if (!canvas_ok(c) || y < c->clip_y0 || y >= c->clip_y1 ||
+        !isfinite(x0) || !isfinite(x1) || !(x0 < x1) || !(alpha > 0.0f))
+        return;
+    double left = fmax((double)x0, (double)c->clip_x0);
+    double right = fmin((double)x1, (double)c->clip_x1);
+    if (left >= right) return;
+    int first = (int)ceil(left);
+    int end = (int)floor(right);
+    alpha = clampf(alpha, 0.0f, 1.0f);
+    if (first > end) {
+        blend_px_unchecked(c, end, y, rgb, alpha * (float)(right - left));
+        return;
+    }
+    if (left < first)
+        blend_px_unchecked(c, first - 1, y, rgb, alpha * (float)(first - left));
+    fill_interior_span(c, first, end, y, rgb, alpha);
+    if (right > end)
+        blend_px_unchecked(c, end, y, rgb, alpha * (float)(right - end));
 }
 
 void sr_fill_rect(sr_canvas *c, float x, float y, float w, float h,
@@ -1206,6 +1284,11 @@ static float round_rect_sd(float px, float py, float cx, float cy,
     return outer + inner - r;
 }
 
+static float round_coverage(float d, float band)
+{
+    return band < 0.0f ? sat(0.5f - d) : sat(0.5f - (fabsf(d) - band));
+}
+
 /* Shared driver for the two rounded-rectangle calls.  band < 0 fills the
  * interior; band >= 0 keeps a stroke of that half-width around the outline. */
 static void round_rect_shape(sr_canvas *c, float x, float y, float w, float h,
@@ -1227,12 +1310,44 @@ static void round_rect_shape(sr_canvas *c, float x, float y, float w, float h,
     int by0 = clip_lo((double)(cy - ey - pad), c->clip_y0, c->clip_y1);
     int by1 = clip_hi((double)(cy + ey + pad), c->clip_y0, c->clip_y1);
 
+    if (bx0 >= bx1 || by0 >= by1) return;
     for (int py = by0; py < by1; py++) {
-        for (int px = bx0; px < bx1; px++) {
-            float d = round_rect_sd((float)px + 0.5f, (float)py + 0.5f,
-                                    cx, cy, ex, ey, rr);
-            float cov = band < 0.0f ? sat(0.5f - d)
-                                    : sat(0.5f - (fabsf(d) - band));
+        float fy = (float)py + 0.5f;
+        /* Across the straight sides only the outline can vary. In a
+         * corner row, leave the two arcs to the distance function. */
+        float inset = fabsf(fy - cy) > ey - rr ? rr :
+                      (band < 0.0f ? 0.5f : band + 0.5f);
+        int left = clip_hi((double)cx - ex + inset, bx0, bx1);
+        int right = clip_lo((double)cx + ex - inset, left, bx1);
+
+        if (left < right) {
+            /* Distance is monotone in |px - cx|. Check the furthest
+             * sample with the original float arithmetic, so rounding
+             * at a clip or subpixel boundary can only cost a fast path.
+             * A stroke can be empty on BOTH sides of its band, hence
+             * the sign check before skipping an empty middle. */
+            float xl = (float)left + 0.5f;
+            float xr = (float)(right - 1) + 0.5f;
+            float far_x = fabsf(xl - cx) > fabsf(xr - cx) ? xl : xr;
+            float far_d = round_rect_sd(far_x, fy, cx, cy, ex, ey, rr);
+            float cov = round_coverage(far_d, band);
+            if ((band < 0.0f && cov == 1.0f) ||
+                (band >= 0.0f && far_d <= 0.0f && cov == 0.0f) ||
+                far_d == round_rect_sd(cx, fy, cx, cy, ex, ey, rr)) {
+                if (cov > 0.0f)
+                    fill_interior_span(c, left, right, py, rgb, alpha * cov);
+            } else {
+                left = right;
+            }
+        }
+
+        for (int px = bx0; px < bx1; ++px) {
+            if (px == left) {
+                px = right;
+                if (px >= bx1) break;
+            }
+            float d = round_rect_sd((float)px + 0.5f, fy, cx, cy, ex, ey, rr);
+            float cov = round_coverage(d, band);
             if (cov > 0.0f) blend_px_unchecked(c, px, py, rgb, alpha * cov);
         }
     }
@@ -1556,49 +1671,58 @@ void sr_blit(sr_canvas *dst, const sr_canvas *src, int x, int y)
     }
 }
 
-/* Composites one premultiplied source pixel over the destination; ga is the
- * uniform alpha in [0,255].  Matches the sprite compositor the blits were
- * extracted from. */
+/* Exact floor(v / 255) for two byte products at once. Each lane
+ * holds at most 65025 + 1 + 254, so neither carries into its neighbor. */
+static uint32_t div255_pair(uint32_t products)
+{
+    const uint32_t mask = UINT32_C(0x00ff00ff);
+    uint32_t biased = products + UINT32_C(0x00010001) + ((products >> 8) & mask);
+    return (biased >> 8) & mask;
+}
+
+/* Premultiplied source-over. Truncate each operand separately before
+ * adding. Source alpha and green share one pair, red and blue the other. */
 static void composite_px(uint32_t *to, uint32_t s, int ga)
 {
-    int sa = ((int)(s >> 24) * ga) / 255;
-    if (sa <= 0) return;
-    if (sa >= 255) {
+    const uint32_t mask = UINT32_C(0x00ff00ff);
+    if (!(s >> 24)) return;
+    uint32_t ag = (s >> 8) & mask;
+    uint32_t rb = s & mask;
+    if (ga < 255) {
+        ag = div255_pair(ag * (uint32_t)ga);
+        if (!(ag >> 16)) return;
+        rb = div255_pair(rb * (uint32_t)ga);
+    } else if ((s >> 24) == 255u) {
         *to = s;
         return;
     }
-    int inv = 255 - sa;
+    uint32_t inv = 255u - (ag >> 16);
     uint32_t d = *to;
-    int r = ((int)((s >> 16) & 255u) * ga) / 255 +
-            ((int)((d >> 16) & 255u) * inv) / 255;
-    int g = ((int)((s >> 8) & 255u) * ga) / 255 +
-            ((int)((d >> 8) & 255u) * inv) / 255;
-    int b = ((int)(s & 255u) * ga) / 255 + ((int)(d & 255u) * inv) / 255;
-    int a = sa + ((int)(d >> 24) * inv) / 255;
-    *to = ((uint32_t)a << 24) | ((uint32_t)r << 16) |
-          ((uint32_t)g << 8) | (uint32_t)b;
+    rb += div255_pair((d & mask) * inv);
+    ag += div255_pair(((d >> 8) & mask) * inv);
+    *to = rb | (ag << 8);
 }
 
 static void composite_tint_px(uint32_t *to, uint32_t s, int ga,
                               uint32_t rgb)
 {
-    int sa = ((int)(s >> 24) * ga) / 255;
-    if (sa <= 0) return;
-    if (sa >= 255) {
+    const uint32_t mask = UINT32_C(0x00ff00ff);
+    uint32_t sa = s >> 24;
+    if (!sa) return;
+    if (ga < 255) sa = div255_pair(sa * (uint32_t)ga);
+    if (!sa) return;
+    if (sa == 255u) {
         *to = UINT32_C(0xff000000) | (rgb & UINT32_C(0x00ffffff));
         return;
     }
-    int inv = 255 - sa;
+    /* Tinting uses the sprite as a mask. Here each weighted sum is
+     * divided once, after adding the two contributions. */
+    uint32_t inv = 255u - sa;
     uint32_t d = *to;
-    int tr = (int)((rgb >> 16) & 255u);
-    int tg = (int)((rgb >> 8) & 255u);
-    int tb = (int)(rgb & 255u);
-    int r = (tr * sa + (int)((d >> 16) & 255u) * inv) / 255;
-    int g = (tg * sa + (int)((d >> 8) & 255u) * inv) / 255;
-    int b = (tb * sa + (int)(d & 255u) * inv) / 255;
-    int a = sa + ((int)(d >> 24) * inv) / 255;
-    *to = ((uint32_t)a << 24) | ((uint32_t)r << 16) |
-          ((uint32_t)g << 8) | (uint32_t)b;
+    uint32_t rb = (rgb & mask) * sa + (d & mask) * inv;
+    uint32_t ag = (UINT32_C(0x00ff0000) | ((rgb >> 8) & 255u)) * sa +
+                  ((d >> 8) & mask) * inv;
+    *to = div255_pair(rb) | (div255_pair(ag) << 8);
 }
 
 /* Overlap-safe iteration order for the unscaled compositing blits: when
@@ -1653,6 +1777,60 @@ void sr_blit_alpha(sr_canvas *dst, const sr_canvas *src, int x, int y,
                                   (size_t)(x + sx)], s, ga);
         }
     }
+}
+
+/* Intersect in offsets from the requested rectangle. The inputs can
+ * include INT_MIN, so negate or subtract only after widening. */
+static bool clip_copy_axis(int *dst, int *src, int *count,
+                           int clip0, int clip1, int source_size)
+{
+    int64_t start = 0;
+    int64_t end = *count;
+    int64_t src0 = *src;
+    int64_t dst0 = *dst;
+    if (start < -src0) start = -src0;
+    if (start < clip0 - dst0) start = clip0 - dst0;
+    if (end > source_size - src0) end = source_size - src0;
+    if (end > clip1 - dst0) end = clip1 - dst0;
+    if (start >= end) return false;
+    *dst = (int)(dst0 + start);
+    *src = (int)(src0 + start);
+    *count = (int)(end - start);
+    return true;
+}
+
+static void blit_part(sr_canvas *dst, const sr_canvas *src, int x, int y,
+                      int sx, int sy, int w, int h, int gain, bool additive)
+{
+    if (gain <= 0 || !canvas_ok(dst) || !canvas_ok(src) || dst->px == src->px ||
+        !clip_copy_axis(&x, &sx, &w, dst->clip_x0, dst->clip_x1, src->w) ||
+        !clip_copy_axis(&y, &sy, &h, dst->clip_y0, dst->clip_y1, src->h))
+        return;
+    for (int row = 0; row < h; ++row) {
+        const uint32_t *in = src->px + (size_t)(sy + row) * (size_t)src->w + sx;
+        uint32_t *out = dst->px + (size_t)(y + row) * (size_t)dst->w + x;
+        if (additive) {
+            for (int col = 0; col < w; ++col)
+                if (in[col] & 0x00ffffffu) add_px(out + col, in[col], gain);
+        } else {
+            for (int col = 0; col < w; ++col)
+                composite_px(out + col, in[col], gain);
+        }
+    }
+}
+
+void sr_blit_alpha_region(sr_canvas *dst, const sr_canvas *src, int x, int y,
+                          int sx, int sy, int sw, int sh, float alpha)
+{
+    int ga = (int)(clampf(alpha, 0.0f, 1.0f) * 255.0f + 0.5f);
+    blit_part(dst, src, x, y, sx, sy, sw, sh, ga, false);
+}
+
+void sr_blit_add(sr_canvas *dst, const sr_canvas *src, int x, int y,
+                 float intensity)
+{
+    int gain = (int)(clampf(intensity, 0.0f, 1.0f) * 256.0f);
+    if (src) blit_part(dst, src, x, y, 0, 0, src->w, src->h, gain, true);
 }
 
 void sr_blit_tint(sr_canvas *dst, const sr_canvas *src, int x, int y,

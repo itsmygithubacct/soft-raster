@@ -20,6 +20,7 @@ LIB_OBJS := $(BUILD_DIR)/soft_raster.o
 STATIC_LIB := $(BUILD_DIR)/lib$(PROJECT).a
 SHARED_LIB := $(BUILD_DIR)/lib$(PROJECT).so
 TEST_BIN := $(BUILD_DIR)/test-raster
+TEST_CPPFLAGS = -DSR_TEST_DIR='"$(BUILD_DIR)"'
 GRAPH_TEST_BIN := $(BUILD_DIR)/test-graph-primitives
 EXAMPLE_BIN := $(BUILD_DIR)/demo
 BENCH_BIN := $(BUILD_DIR)/bench-raster
@@ -43,7 +44,7 @@ $(SHARED_LIB): $(LIB_OBJS)
 	$(CC) -shared $(LDFLAGS) $^ $(LDLIBS) -o $@
 
 $(TEST_BIN): tests/test_raster.c $(STATIC_LIB) | $(BUILD_DIR)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(STATIC_LIB) $(LDFLAGS) $(LDLIBS) -o $@
+	$(CC) $(CPPFLAGS) $(TEST_CPPFLAGS) $(CFLAGS) $< $(STATIC_LIB) $(LDFLAGS) $(LDLIBS) -o $@
 
 $(GRAPH_TEST_BIN): tests/test_graph_primitives.c $(STATIC_LIB) | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(STATIC_LIB) $(LDFLAGS) $(LDLIBS) -o $@
@@ -66,7 +67,7 @@ python-benchmark: all
 		$(PYTHON) benchmarks/bench_python.py
 
 sanitize: | $(BUILD_DIR)
-	$(CC) $(CPPFLAGS) -std=c11 -O1 -g3 $(WARNINGS) \
+	$(CC) $(CPPFLAGS) $(TEST_CPPFLAGS) -std=c11 -O1 -g3 $(WARNINGS) \
 		-fno-omit-frame-pointer -fsanitize=address,undefined \
 		src/soft_raster.c tests/test_raster.c \
 		-fsanitize=address,undefined $(LDLIBS) -o $(BUILD_DIR)/test-raster-sanitize
@@ -78,8 +79,10 @@ sanitize: | $(BUILD_DIR)
 		-o $(BUILD_DIR)/test-graph-primitives-sanitize
 	ASAN_OPTIONS=detect_leaks=1 $(BUILD_DIR)/test-graph-primitives-sanitize
 
-python-check:
-	$(MAKE) -C python check SOFT_RASTER_DIR=..
+# Share the native build graph when test and python-check run together.
+python-check: all test
+	$(MAKE) -C python compile test SOFT_RASTER_DIR=.. \
+		SOFT_RASTER_LIBRARY=$(abspath $(SHARED_LIB))
 
 python-wheel:
 	$(MAKE) -C python wheel SOFT_RASTER_DIR=..

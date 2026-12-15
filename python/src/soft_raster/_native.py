@@ -329,6 +329,30 @@ class SoftRasterLibrary:
         )
         self.supports_selectable_fonts = all(font_symbols)
 
+        sprite_symbols = (
+            self._declare_optional(
+                "sr_fill_span", [canvas, floating, floating, integer, color, floating], None
+            ),
+            self._declare_optional(
+                "sr_blend_add", [canvas, integer, integer, color, floating], None
+            ),
+            self._declare_optional(
+                "sr_glow_add",
+                [canvas, floating, floating, floating, color, floating],
+                None,
+            ),
+            self._declare_optional(
+                "sr_blit_alpha_region",
+                [canvas, canvas, integer, integer, integer, integer, integer,
+                 integer, floating],
+                None,
+            ),
+            self._declare_optional(
+                "sr_blit_add", [canvas, canvas, integer, integer, floating], None
+            ),
+        )
+        self.supports_sprite_ops = all(sprite_symbols)
+
         self._declare("sr_blit", [canvas, canvas, integer, integer], None)
         self._declare(
             "sr_blit_alpha", [canvas, canvas, integer, integer, floating], None

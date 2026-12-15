@@ -21,6 +21,26 @@ class BlitTests(unittest.TestCase):
         )
         return sprite
 
+    def test_sprite_regions_and_light(self) -> None:
+        if not sr.default_library().supports_sprite_ops:
+            self.skipTest("shared library predates sprite regions")
+        source = self.sprite()
+        dest = sr.Canvas(5, 4).clear(0)
+        dest.set_clip(1, 0, 4, 4)
+        dest.blit_alpha_region(source, 0, 0, 0, 1, 2, 2)
+        self.assertEqual(dest[0, 0], 0xFF000000)
+        self.assertEqual(dest[1, 0], 0xFFFFFF00)
+        dest.fill_span(1.5, 3, 1, 0x003366)
+        self.assertEqual(dest[2, 1], 0xFF003366)
+        dest.blend_add(2, 1, 0x113355).glow_add(2.5, 1.5, 1, 0xFF4400)
+        self.assertEqual(dest[2, 1], 0xFFFFAABB)
+        dest.blit_add(source, 2, 1)
+        self.assertEqual(dest[3, 1], 0xFF00FF00)
+        with self.assertRaises(ValueError):
+            dest.blit_alpha_region(source, 0, 0, 2**32, 0, 2, 2)
+        with self.assertRaises(TypeError):
+            dest.blit_add(None, 0, 0)  # type: ignore[arg-type]
+
     def test_verbatim_alpha_tint_and_scaled_blits(self) -> None:
         source = self.sprite()
         destination = sr.Canvas(8, 8).clear(0x101010)

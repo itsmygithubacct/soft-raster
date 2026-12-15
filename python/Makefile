@@ -11,7 +11,7 @@ all: native compile
 native:
 	$(MAKE) -C $(SOFT_RASTER_DIR) all
 
-upstream-test:
+upstream-test: native
 	$(MAKE) -C $(SOFT_RASTER_DIR) test
 
 compile:

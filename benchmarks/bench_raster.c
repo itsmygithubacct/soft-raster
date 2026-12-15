@@ -203,6 +203,26 @@ static bool benchmark_blits(sr_canvas *frame, sr_canvas *sprite)
                          canvas_checksum(frame));
 }
 
+static bool benchmark_panels(sr_canvas *frame)
+{
+    const size_t iterations = 32u;
+    const size_t pixels = 1120u * 640u;
+    double started = monotonic_seconds();
+    if (started < 0.0) return false;
+    for (size_t i = 0; i < iterations; ++i)
+        sr_fill_round_rect(frame, 80, 40, 1120, 640, 12,
+                           UINT32_C(0x127345), 0.8f);
+    if (!report_pixels("round_fill", pixels, iterations, started,
+                       canvas_checksum(frame))) return false;
+    started = monotonic_seconds();
+    if (started < 0.0) return false;
+    for (size_t i = 0; i < iterations; ++i)
+        sr_stroke_round_rect(frame, 80, 40, 1120, 640, 12, 2,
+                             UINT32_C(0xfec840), 0.6f);
+    return report_pixels("round_stroke", pixels, iterations, started,
+                         canvas_checksum(frame) ^ frame->px[FRAME_W * 40 + 640]);
+}
+
 static bool benchmark_polygon(sr_canvas *frame)
 {
     static const float xs[] = {
@@ -299,7 +319,7 @@ int main(void)
         !benchmark_text(&frame) || !benchmark_blits(&frame, &sprite) ||
         !benchmark_polygon(&frame) || !benchmark_convex(&frame) ||
         !benchmark_ppm(&frame) ||
-        !benchmark_pack_rgb(&frame, rgb))
+        !benchmark_pack_rgb(&frame, rgb) || !benchmark_panels(&frame))
         goto cleanup_rgb;
     succeeded = true;
 

@@ -44,6 +44,7 @@ class NativeLibraryTests(unittest.TestCase):
     def test_additive_04_symbols_are_optional_for_03_consumers(self) -> None:
         class WithoutAdditions:
             hidden = {
+                "sr_blit_alpha_region",
                 "sr_pack_rgb",
                 "sr_font_advance",
                 "sr_font_height",
@@ -67,6 +68,9 @@ class NativeLibraryTests(unittest.TestCase):
         self.assertFalse(library.supports_rgb_pack)
         self.assertFalse(library.supports_selectable_fonts)
         canvas = sr.Canvas(2, 1, library=library).clear(0x123456)
+        self.assertFalse(library.supports_sprite_ops)
+        with self.assertRaises(sr.IncompatibleLibraryError):
+            canvas.fill_span(0.0, 1.0, 0, 0xFF0000)
         self.assertEqual(canvas.rgb_bytes(), bytes.fromhex("123456123456"))
         canvas.text(0, 0, "A", 0xFFFFFF)
         self.assertEqual(sr.text_width("AB", library=library), 16)

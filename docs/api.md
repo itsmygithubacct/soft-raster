@@ -13,8 +13,9 @@ duplicated at the top of every game's renderer. The blending math is kept
 identical, so frames drawn through this library match the original games
 byte for byte on an opaque canvas.
 
-The library is pure ISO C11 with no operating-system dependencies. Drawing is
-fully clipped to the active canvas clip. Canvas creation allocates its pixel
+The library is pure ISO C11 with no operating-system dependencies. Shapes and pixels
+respect the drawing clip. Blits always respect canvas bounds. The region
+and additive blits also respect the destination clip. Canvas creation allocates its pixel
 buffer, and polygons above 64 vertices allocate a temporary crossing array;
 ordinary drawing uses only canvas and stack memory.
 
@@ -88,6 +89,15 @@ presenter-friendly channel order.
 All primitive coordinates are floats measured in pixels; edges falling
 between pixel centers receive fractional-coverage anti-aliasing.
 
+- `sr_fill_span(c, left, right, row, rgb, alpha)` covers a single horizontal
+  interval including the left endpoint and excluding the right one. Alpha
+  clamps to [0, 1] before it is weighted by fractional pixel coverage. The
+  row respects the canvas clip. A transparent target retains partial alpha.
+- `sr_blend_add` adds one RGB color to the pixel at integer coordinates.
+  `sr_glow_add` adds a radial light with weight `(1 - d² / r²)²` inside the
+  circle. Both preserve destination alpha and saturate each color channel.
+  Intensity clamps to [0, 1] and the effective weight rounds down to 1/256
+  steps. Use an opaque target if the result will be a premultiplied sprite.
 - `sr_fill_rect` — axis-aligned rectangle with anti-aliased edges.
 - `sr_stroke_rect` — rectangle outline built from four bars.
 - `sr_fill_circle` — filled disc with an anti-aliased rim.
@@ -153,6 +163,12 @@ string widths, and bitmap rows are available through `sr_font_advance()`,
 - `sr_blit` — verbatim clipped copy, alpha byte included.
 - `sr_blit_alpha` — composites the source over the destination using each
   pixel's alpha byte times a uniform alpha.
+- `sr_blit_alpha_region(dst, src, x, y, sx, sy, w, h, alpha)` composites
+  a rectangle from an atlas. Its upper left maps to `(x, y)` even if
+  part of the requested rectangle lies outside the source.
+- `sr_blit_add` adds source RGB to the destination with the same intensity
+  and saturation as `sr_blend_add`. Source alpha is ignored. Black contributes
+  no light. Bright pixels in an opaque, black-backed sprite add highlights.
 - `sr_blit_tint` — like `sr_blit_alpha` but replaces the source color,
   using source alpha purely as a mask.
 - `sr_blit_scaled` — nearest-neighbor resample into a destination
@@ -164,6 +180,11 @@ string widths, and bitmap rows are available through `sr_font_advance()`,
 - `sr_scale_canvas` — scales the whole source onto the destination with
   nearest-neighbor sampling, preserving aspect ratio, centered, with
   opaque black letterbox bars.
+
+`sr_blit_alpha_region` and `sr_blit_add` clip writes to the destination clip
+rectangle and read within the source bounds, regardless of its drawing clip.
+Supply distinct, non-overlapping buffers. An identical pixel pointer, empty
+rectangle or nonpositive gain leaves the destination unchanged.
 
 The unscaled `sr_blit`, `sr_blit_alpha`, and `sr_blit_tint` calls support
 overlap within the same canvas. Scaled, transformed, and letterbox operations

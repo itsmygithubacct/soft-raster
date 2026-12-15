@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Run native and Python checks in parallel without two builds racing to
+  write the same test executable. Store PPM test files in the chosen build directory.
+
+- Add clipped atlas regions, fractional horizontal spans and additive
+  lights and sprites. Python detects the optional operations at load time.
+- Draw uniform runs of rounded panels and borders without recomputing the
+  distance at every pixel. Blend pairs of channels together on filled rows
+  and use exact integer scaling for premultiplied sprites. Tests compare
+  with scalar coverage and all 65,536 byte products.
+
 - Make `sr_fill_convex()` fill rows as runs. It tested every pixel of the
   bounding box against every edge, so a large polygon cost far more than its
   area suggests: a 1120x640 diamond took 6.5–16 ms, against 1.3–3.2 ms for a
